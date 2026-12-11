@@ -124,11 +124,15 @@ func decodeTokens(_ data: [Int], lineStarts: [Int], legend: [String], length: In
     while i + 4 < data.count {
         let dl = data[i], dc = data[i + 1], len = data[i + 2], t = data[i + 3]
         i += 5
-        line += dl
-        col = dl == 0 ? col + dc : dc
+        guard dl >= 0, dc >= 0, len >= 0, t >= 0 else { break } // a server bug or worse: stop, keep what we have
+        let (l, o1) = line.addingReportingOverflow(dl)
+        let (c, o2) = (dl == 0 ? col : 0).addingReportingOverflow(dc)
+        guard !o1, !o2 else { break }
+        line = l; col = c
         guard line < lineStarts.count, t < legend.count else { continue }
-        let loc = lineStarts[line] + col
-        guard loc + len <= length else { continue } // stale reply: never paint out of range
+        let (loc, o3) = lineStarts[line].addingReportingOverflow(col)
+        let (end, o4) = loc.addingReportingOverflow(len)
+        guard !o3, !o4, end <= length else { continue } // stale reply: never paint out of range
         out.append((NSRange(location: loc, length: len), legend[t]))
     }
     return out

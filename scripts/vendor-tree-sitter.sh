@@ -111,5 +111,6 @@ emit() { # name file...
 } > "$Q"
 
 # SHA256SUMS over every vendored file except itself
-(cd "$OUT" && find . -type f -not -name SHA256SUMS | LC_ALL=C sort | while read -r f; do shasum -a 256 "$f"; done > SHA256SUMS)
+(cd "$OUT" && { find . -type f -not -name SHA256SUMS | LC_ALL=C sort | while read -r f; do shasum -a 256 "$f"; done
+  shasum -a 256 ../../Sources/lide/Queries.generated.swift; } > SHA256SUMS) # the generated queries are covered too
 echo "vendored ok"

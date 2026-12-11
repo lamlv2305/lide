@@ -10,8 +10,51 @@ final class LSPHub {
     private(set) var statuses: [String: LSPStatus] = [:]
     private(set) var diagnostics: [URL: [LSPDiagnostic]] = [:]
     private var clients: [String: LSPClient] = [:]
-    private var path: [String]?
+    private var path: [String]? // as found, before sanitizePath
     private var waiting: [() -> Void] = []
+    private struct Restricted { weak var doc: Doc?; var server: (cmd: String, args: [String])?; var langId: String? }
+    private var restricted: [Restricted] = []
+    var onTrustChange: () -> Void = {} // after trust changed and restricted docs were re-attached
+    static let trustDidChange = Notification.Name("lide.lspTrustDidChange")
+
+    // MARK: trust. A folder you did not trust never gets a language server (servers run project code: build scripts, node_modules).
+
+    static func isTrusted(_ url: URL) -> Bool { LSPTrustStore.shared.isTrusted(url) }
+
+    /// Remember this folder across runs. False for "/", the home folder and anything that is not a folder.
+    @discardableResult
+    static func trust(_ root: URL) -> Bool {
+        guard LSPTrustStore.shared.trust(root) else { return false }
+        shared.trustChanged()
+        return true
+    }
+
+    /// For headless flags the user started themselves: trusted until the process ends, not saved.
+    static func trustForThisRun(_ root: URL) {
+        if LSPTrustStore.shared.trust(root, persist: false) { shared.trustChanged() }
+    }
+
+    private func trustChanged() {
+        let r = restricted
+        restricted = []
+        for e in r { if let d = e.doc { attach(d, server: e.server, langId: e.langId) } } // still untrusted ones land back in the list
+        onTrustChange()
+        NotificationCenter.default.post(name: LSPHub.trustDidChange, object: self)
+    }
+
+    /// .restricted when the doc has a server but its folder (or the workspace) is not trusted; else the server's status.
+    /// (A separate type: adding a case to LSPStatus would break the exhaustive switch in EditorUI.statusInfo.)
+    func status(for d: Doc) -> LSPDocStatus? {
+        guard let cmd = d.lang?.server?.cmd else { return nil }
+        guard allowed(d.url) else { return .restricted }
+        return statuses[cmd].map { .server($0) }
+    }
+
+    /// The file and the workspace root must both be trusted: the server starts in the root, whatever file asked.
+    private func allowed(_ url: URL) -> Bool {
+        guard let root else { return false }
+        return LSPHub.isTrusted(url) && LSPHub.isTrusted(root)
+    }
 
     /// An app started from Finder has no shell PATH, so ask the login shell once, off the main thread.
     func resolvePath() {
@@ -19,7 +62,7 @@ final class LSPHub {
             let p = shellPath()
             DispatchQueue.main.async {
                 self.path = p
-                Ripgrep.dirs = p
+                Ripgrep.dirs = sanitizePath(p, root: self.root)
                 let w = self.waiting
                 self.waiting = []
                 w.forEach { $0() }
@@ -30,6 +73,7 @@ final class LSPHub {
     func reset(root: URL) {
         shutdown()
         self.root = root
+        if let path { Ripgrep.dirs = sanitizePath(path, root: root) }
     }
 
     private func setStatus(_ cmd: String, _ s: LSPStatus) {
@@ -40,16 +84,23 @@ final class LSPHub {
     /// server/langId override what the Doc's Lang says (for files Lang does not know yet).
     func attach(_ d: Doc, server: (cmd: String, args: [String])? = nil, langId: String? = nil) {
         guard let server = server ?? d.lang?.server, let root else { return }
+        guard allowed(d.url) else {
+            d.lsp = nil
+            restricted.removeAll { $0.doc == nil || $0.doc === d }
+            restricted.append(Restricted(doc: d, server: server, langId: langId))
+            return
+        }
         guard let path else { waiting.append { [weak self, weak d] in if let d { self?.attach(d, server: server, langId: langId) } }; return }
+        let clean = sanitizePath(path, root: root)
         var client = clients[server.cmd]
         if client == nil {
             guard statuses[server.cmd] != .notFound else { return }
-            guard let exe = path.lazy.map({ $0 + "/" + server.cmd }).first(where: FileManager.default.isExecutableFile) else {
+            guard let exe = clean.lazy.map({ $0 + "/" + server.cmd }).first(where: FileManager.default.isExecutableFile) else {
                 FileHandle.standardError.write("lide: \(server.cmd) not found on PATH, using basic colors\n".data(using: .utf8)!)
                 setStatus(server.cmd, .notFound)
                 return
             }
-            let c = LSPClient(exe: exe, args: server.args, root: root, path: path)
+            let c = LSPClient(exe: exe, args: server.args, root: root, path: clean)
             c.onStatus = { [weak self] s in self?.setStatus(server.cmd, s) }
             c.onDiagnostics = { [weak self] url, list in
                 self?.diagnostics[url] = list
@@ -64,11 +115,15 @@ final class LSPHub {
     }
 
     func changed(_ d: Doc) { d.lsp?.change(d) }
-    func closed(_ d: Doc) { d.lsp?.close(d) }
+    func closed(_ d: Doc) {
+        restricted.removeAll { $0.doc == nil || $0.doc === d }
+        d.lsp?.close(d)
+    }
 
     func shutdown() {
         clients.values.forEach { $0.stop() }
         clients = [:]
+        restricted = []
         statuses = [:]
         diagnostics = [:]
     }
@@ -153,6 +208,7 @@ final class LSPClient {
         p.currentDirectoryURL = root
         var env = ProcessInfo.processInfo.environment
         env["PATH"] = path.joined(separator: ":") // node-based servers need node on PATH
+        env["GOTOOLCHAIN"] = "local" // never let go download and run another toolchain
         p.environment = env
         p.standardInput = inp
         p.standardOutput = out
@@ -162,6 +218,7 @@ final class LSPClient {
             let data = h.availableData
             if data.isEmpty { h.readabilityHandler = nil; return } // server exited
             for body in frames.feed(data) { self?.received(body, gen: g) } // parse here, off the main thread
+            if frames.corrupt { h.readabilityHandler = nil; DispatchQueue.main.async { self?.corrupted(gen: g) } }
         }
         p.terminationHandler = { [weak self] _ in DispatchQueue.main.async { self?.exited(gen: g) } }
         proc = p
@@ -224,6 +281,12 @@ final class LSPClient {
             }
             if let d = od.doc { requestTokens(d) }
         }
+    }
+
+    /// Garbage on the wire: kill the server; the exit handler restarts it once.
+    private func corrupted(gen g: Int) {
+        guard g == gen, !stopping, proc.isRunning else { return }
+        proc.terminate()
     }
 
     private func exited(gen g: Int) {
@@ -552,6 +615,7 @@ func lspCheck(_ path: String) -> Never {
     _ = NSApplication.shared
     let hub = LSPHub.shared
     hub.reset(root: scratch)
+    LSPHub.trustForThisRun(scratch)
     let d = Doc(url: url, text: text)
     guard let server = plan.server ?? d.lang?.server else { print("no language server known for .\(src.pathExtension)"); cleanup(); exit(0) }
     var tokenCount: Int?
