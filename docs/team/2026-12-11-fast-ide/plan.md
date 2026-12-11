@@ -54,4 +54,4 @@ Spec: spec.md. Brief: context.md. Size L, run as 3 batches, every merge leaves a
 - [ ] security-reviewer: no open critical/high
 - [ ] verifier: all Done checks PASS
 - [ ] reviewer: SHIP
-Status: PLANNED
+Status: BUILDING (B1 started 19:10)
