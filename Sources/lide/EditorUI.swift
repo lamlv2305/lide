@@ -345,9 +345,9 @@ extension EditorArea {
         ui.matches = []
         guard FindEngine.regex(opts) != nil, !d.large else { updateFindCount(); return } // large files: no list, next/previous search a window
         let snap = d.ns.copy() as! NSString, mark = d.edits
-        DispatchQueue.global(qos: .userInitiated).async {
+        DispatchQueue.global(qos: .userInitiated).async { [weak self, weak d] in
             let found = FindEngine.matches(snap, opts) ?? []
-            DispatchQueue.main.async { [weak self, weak d] in
+            DispatchQueue.main.async {
                 guard let self, let d, token == self.ui.findToken, d.edits == mark else { return }
                 self.ui.matches = found
                 self.paintMatches(d)

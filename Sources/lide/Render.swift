@@ -1,8 +1,16 @@
 import AppKit
 
-/// lide --render <dir> <project> [file]: build the real window offscreen (never shown, no Dock icon, no activation),
+/// lide --render [--restricted] <dir> <project> [file] (flags anywhere): build the real window offscreen (never shown, no Dock icon, no activation),
 /// write main-dark/main-light/palette-dark/commands-dark.png (+ diag/hover/completion when a language server answers) into dir, then exit.
-func renderMain(dir: String, project: String, file: String?) -> Never {
+func renderMain(args: [String]) -> Never {
+    let usage = "usage: lide --render [--restricted] <dir> <project> [file]"
+    var pos: [String] = []
+    for a in args.dropFirst() where a != "--render" && a != "--restricted" {
+        if a.hasPrefix("--") { FileHandle.standardError.write("unknown option \(a)\n\(usage)\n".data(using: .utf8)!); exit(2) }
+        pos.append(a)
+    }
+    guard pos.count == 2 || pos.count == 3 else { FileHandle.standardError.write((usage + "\n").data(using: .utf8)!); exit(2) }
+    let (dir, project, file) = (pos[0], pos[1], pos.count == 3 ? pos[2] : nil)
     _ = NSApplication.shared
     NSApp.setActivationPolicy(.prohibited)
     let d = AppDelegate()
@@ -13,7 +21,7 @@ func renderMain(dir: String, project: String, file: String?) -> Never {
     let root = URL(fileURLWithPath: project).standardizedFileURL
     LSPHub.shared.resolvePath()
     d.openRoot(root)
-    let restricted = CommandLine.arguments.contains("--restricted") // render a project nobody trusted: only restricted-dark.png
+    let restricted = args.contains("--restricted") // render a project nobody trusted: only restricted-dark.png
     if !restricted { LSPHub.trustForThisRun(root) } // a flag the user typed: trusted until exit, not saved
     d.git.refresh()
     if let file { d.editor.open(file.hasPrefix("/") ? URL(fileURLWithPath: file) : root.appendingPathComponent(file)) }
@@ -49,7 +57,8 @@ func renderMain(dir: String, project: String, file: String?) -> Never {
         shot("restricted-dark.png", dark: true)
         exit(0)
     }
-    let gotDiag = wait(30) { d.rootView.status.info.errors > 0 } // a language server may answer; no server just means no squiggle shots
+    let canDiag = d.editor.current.flatMap { LSPHub.shared.status(for: $0) } != nil // no server for this file type or untrusted: nothing to wait for
+    let gotDiag = canDiag && wait(30) { d.rootView.status.info.errors > 0 } // a language server may answer; no server just means no squiggle shots
     spin(0.5)
     shot("main-dark.png", dark: true)
     shot("main-light.png", dark: false)
@@ -65,20 +74,41 @@ func renderMain(dir: String, project: String, file: String?) -> Never {
     d.palettes.hide()
     if gotDiag, let doc = d.editor.current {
         let ns = doc.ns
-        func at(_ s: String, _ extra: Int = 0) -> Int { ns.range(of: s).location + extra }
-        d.editor.showHover(at: at("= total", 3)) // on the error: message under the squiggle
-        _ = wait(10) { d.editor.ui.hover != nil }
-        shot("diag-dark.png", dark: true)
-        d.editor.closeHover()
-        d.editor.showHover(at: at("add(1, 2)", 1))
-        _ = wait(10) { d.editor.ui.hover != nil }
-        shot("hover-dark.png", dark: true)
-        d.editor.closeHover()
-        doc.textView.setSelectedRange(NSRange(location: at("fmt.Pri", 7), length: 0))
-        d.editor.triggerCompletion()
-        _ = wait(10) { d.editor.ui.list != nil }
-        shot("completion-dark.png", dark: true)
-        d.editor.closeCompletion()
-    } else { print("no diagnostics (language server not available): skipped diag/hover/completion shots") }
+        func at(_ s: String, _ extra: Int = 0) -> Int? {
+            let r = ns.range(of: s)
+            if r.location == NSNotFound { print("skipped: \"\(s)\" not found in \(doc.url.lastPathComponent)"); return nil }
+            return r.location + extra
+        }
+        if let i = at("= total", 3) { // on the error: message under the squiggle
+            d.editor.showHover(at: i)
+            _ = wait(10) { d.editor.ui.hover != nil }
+            shot("diag-dark.png", dark: true)
+            d.editor.closeHover()
+        }
+        if let i = at("add(1, 2)", 1) {
+            d.editor.showHover(at: i)
+            _ = wait(10) { d.editor.ui.hover != nil }
+            shot("hover-dark.png", dark: true)
+            d.editor.closeHover()
+        }
+        if let i = at("fmt.Pri", 7) {
+            doc.textView.setSelectedRange(NSRange(location: i, length: 0))
+            d.editor.triggerCompletion()
+            _ = wait(10) { d.editor.ui.list != nil }
+            shot("completion-dark.png", dark: true)
+            d.editor.closeCompletion()
+        }
+    } else {
+        var why = "no open file"
+        if let doc = d.editor.current {
+            switch LSPHub.shared.status(for: doc) {
+            case .restricted?: why = "folder not trusted"
+            case .server(.ready)?: why = "the language server ran but reported no errors in this file"
+            case .server(let s)?: why = "language server not ready (\(s))"
+            case nil: why = "no language server for this file type"
+            }
+        }
+        print("skipped diag/hover/completion shots: \(why)")
+    }
     exit(0)
 }

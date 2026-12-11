@@ -85,9 +85,9 @@ extension Doc {
         syntax.parsing = true
         let snap = ns.copy() as! NSString
         let mark = edits
-        DispatchQueue.global(qos: .userInitiated).async {
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let t = TSDoc(tl, text: snap)
-            DispatchQueue.main.async { [weak self] in
+            DispatchQueue.main.async {
                 guard let self, !self.cancelled else { return }
                 self.syntax.parsing = false
                 if self.edits != mark { self.startSyntax(done: done); return }
