@@ -308,23 +308,3 @@ func treeSitterSelfTest() {
     }
     print("treesitter selftest ok")
 }
-
-func treeSitterBench() {
-    let unit = "export function f(a: number, b: string): Promise<void> { const x = [1, 2, 3].map((n) => n * 2); return g(\"s\" + b, x) }\n"
-    var src = ""
-    while src.utf16.count < 2_000_000 { src += unit }
-    let t = src as NSString
-    func ms(_ f: () -> Void) -> Double { let s = Date(); f(); return Date().timeIntervalSince(s) * 1000 }
-    var d: TSDoc!
-    _ = Query.get(.ts) // compile once, not part of the parse time
-    let parse = ms { d = TSDoc(.ts, text: t) }
-    let mid = t.length / 2
-    let line = t.lineRange(for: NSRange(location: mid, length: 0))
-    let vis = NSRange(location: line.location, length: unit.utf16.count * 100)
-    var n = 0
-    let hl = ms { n = d.highlight(vis).count }
-    let hl2 = ms { n = d.highlight(vis).count }
-    let t2 = t.replacingCharacters(in: NSRange(location: mid, length: 0), with: "x") as NSString
-    let inc = ms { d.edit(range: NSRange(location: mid, length: 0), newLength: 1, text: t2) }
-    print(String(format: "ts bench: %d bytes parse %.1f ms; highlight 100 lines (%d caps) %.2f ms (second run %.2f); 1-char incremental edit %.2f ms", t.length, parse, n, hl, hl2, inc))
-}
