@@ -63,4 +63,7 @@ Spec: spec.md. Brief: context.md. Size L, run as 3 batches, every merge leaves a
 - [x] t9 render hardening + warnings (verifier findings) - merged dc68f26
 - [x] r1/r2/r3 reviewer fixes - merged 90cdf2a
 - [x] reviewer: SHIP (re-review at 0f8d401); nits A/C/D fixed in r4 - merged 72390fd
-Status: VERIFYING (round 2: find/replace regression, live check 9, dead code, re-verify at HEAD)
+- [x] r5 find & replace restored, r6 dead code removed - merged e539cb3
+- [ ] verifier round 2 at e539cb3
+- [ ] security re-check of f6575d5..e539cb3
+Status: VERIFYING (round 2)

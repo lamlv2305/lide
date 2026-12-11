@@ -40,3 +40,8 @@
 ## 2026-12-11 Clarify Done check 3 wording
 - Chosen: judge "first-chunk block ms" against the 300 ms first-screen target and "max stall after first chunk ms" against 50 ms (spec intent: first screen < 300 ms, never blocked > 50 ms while the rest loads). Bench labels were renamed in r1.
 - Who: leader.
+
+## 2026-12-11 Drop r7 (--live-shot) and keep check 9 PARTIAL
+- Chosen: do not merge r7; own-window capture is blank without Screen Recording permission (1 launch tried, self-exited).
+- Rejected: merging unproven capture code (dlsym lookup of deprecated API).
+- Risks accepted: live window behavior verified only by offscreen --render of the real window. Human to check live once. Who: leader.
