@@ -56,8 +56,8 @@ Spec: spec.md. Brief: context.md. Size L, run as 3 batches, every merge leaves a
 - [x] t6c wire status/commands/ui-check - merged 38e617a
 - [x] s2 trust gate + PATH + git + bounds - merged
 - [x] s1 open/save safety + hover markdown - merged ee65f34
-- [ ] s1b/s3 trust wiring + UI
+- [x] s1b/s3 trust wiring + UI - merged f6575d5
 - [ ] security-reviewer: no open critical/high
 - [ ] verifier: all Done checks PASS
 - [ ] reviewer: SHIP
-Status: BUILDING (B3 merged 22:20, security review running)
+Status: VERIFYING (security fixes merged 23:20)
