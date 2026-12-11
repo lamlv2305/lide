@@ -46,9 +46,9 @@ Spec: spec.md. Brief: context.md. Size L, run as 3 batches, every merge leaves a
 
 ## Status board
 - [ ] t1 spine perf + benches - merged
-- [ ] t2 vendor tree-sitter + wrapper - merged
-- [ ] t3 LSP protocol features - merged
-- [ ] t4 app icon + Zed UI views - merged
+- [x] t2 vendor tree-sitter + wrapper - merged 0ba1fca
+- [x] t3 LSP protocol features - merged 44870a7
+- [x] t4 app icon + Zed UI views - merged 1869a72
 - [ ] t5 language packs + tree-sitter wiring - merged
 - [ ] t6 Zed chrome + LSP UI wiring - merged
 - [ ] security-reviewer: no open critical/high

@@ -53,6 +53,12 @@ Syntax: keyword #b477cf string #a1c181 function #73ade9 type #6eb4bf comment #5d
 One Light: bg #fafafa panel #ebebec bars #dcdcdd border #c9c9ca text #242529 muted #58585a accent #5c78e2 selection #5c78e23d; keyword #a449ab string #649f57 function #5b79e3 type #3882b7 comment #a2a3a7 number #ad6e25 constant #c18401 property #d3604f.
 Layout: unified title bar (traffic lights inside, project name + git branch), left project panel, flat 32px tabs (active = editor bg, no bottom border), status bar (diagnostic counts left; line:col, language, LSP status right), centered palettes near top (8px radius, 1px border, soft shadow, selected row #454a56, key hints muted right), find bar on top of editor, squiggly diagnostics, popovers 6-8px radius. Spacing 4/6/8/12/16; flat, borders over shadows.
 
+## Merged in B1 (APIs for later tasks)
+- TreeSitter.swift (t2): `TSLang` (go rust js jsx ts tsx), `TSDoc(lang, text: NSString)`, `edit(range: oldRange, newLength:, text: newWholeNSString) -> [NSRange]` changed ranges, `highlight(NSRange) -> [(NSRange, String)]` document order (later wins), `treeSitterSelfTest()`, `treeSitterBench()` (delete ok). Line starts kept inside TSDoc (O(lines) patch per edit). 2 MB TS: parse 324 ms, 100-line highlight 3.4 ms, 1-char edit 9.5 ms.
+- LSP.swift + LSPTypes.swift (t3): client `openDoc(url:langId:text:version:snapshot:)`, `edit(url:editedRange:delta:text:version:)` (call once per edit from didProcessEditing; no token request), `close(url:)`, `definition/hover/completion(url:line:col:...done:)`; `LSPHub.onDiagnostics`, `onStatus`, `statuses`; attach(server:langId:) overrides; `lspSelfTest()` (runs in lspCheck). Old attach/changed/closed still work (full sync).
+- UI/ (t4): Pal, Style (`Style.pal(appearance)`, `color(for: capture)` with dot fallback), StyledView, TabItem/TabBar, StatusInfo/StatusBar, ListRow/ListView/PalettePanel/fuzzyFilter, CardView/HoverPopover/CompletionList (move()/pick()), FindOptions/FlatButton/FindBar, `renderUIPreview(to:)`.
+- Worktrees start from e91fcd7 (origin/main), NOT feat/fast-ide: every coder must `git rebase feat/fast-ide` first.
+
 ## Commands
 - Build: `swift build 2>&1 | tail -30` (release: `swift build -c release`).
 - Tests: `.build/debug/lide --selftest` -> prints "selftest ok" (precondition crash = fail). Add new checks to selfTest or a function it calls.
