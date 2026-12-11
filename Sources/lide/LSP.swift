@@ -114,7 +114,6 @@ final class LSPHub {
         client!.open(d, langId: langId)
     }
 
-    func changed(_ d: Doc) { d.lsp?.change(d) }
     func closed(_ d: Doc) {
         restricted.removeAll { $0.doc == nil || $0.doc === d }
         d.lsp?.close(d)
@@ -354,21 +353,6 @@ final class LSPClient {
                 else if kind == 1 { self.sendChange(uri, s.version, ["text": s.text as String], h) }
             }
             self.scheduleVerify(uri)
-        }
-    }
-
-    /// Whole-text sync from the Doc. Works with or without edit(); the old API the editor still calls.
-    func change(_ d: Doc) {
-        whenReady { [weak self, weak d] in
-            guard let self, let d, self.open[d.url.absoluteString] != nil else { return }
-            let t0 = Date()
-            defer { trace("  didChange sent", since: t0) }
-            let uri = d.url.absoluteString
-            let text = d.textView.string as NSString, version = d.version, kind = self.syncKind
-            self.editSeq[uri, default: 0] += 1
-            self.verifyWork[uri]?.cancel()
-            self.wq.async { self.fullSync(uri, text, version, kind) }
-            self.requestTokens(d)
         }
     }
 

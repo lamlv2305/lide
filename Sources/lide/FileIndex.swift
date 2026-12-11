@@ -181,37 +181,3 @@ func searchSelfTest() {
     precondition(late == ["a"] && !lateEnded, "cancel: \(late) \(lateEnded)")
     print("search selftest ok")
 }
-
-/// Times text search (first result, total), listing, and ranking 10k files. Needs rg. Call from the main thread.
-func searchBench(root: String) {
-    func ms(_ t: Date) -> String { String(format: "%.1f ms", Date().timeIntervalSince(t) * 1000) }
-    for q in ["static", "func", "zzzz_no_match"] {
-        let t0 = Date()
-        var first: String?, count = 0, done = false
-        let rg = RgRun()
-        rg.start(Ripgrep.textArgs(q, root: root), parse: { Ripgrep.parse($0, root: root) }, onBatch: { b in
-            if first == nil { first = ms(t0) }
-            count += b.count
-            return true
-        }, onEnd: { _ in done = true })
-        spin(60) { done }
-        print("text \"\(q)\": first result \(first ?? "none"), total \(ms(t0)), \(count) hits")
-    }
-    let t1 = Date()
-    let entries = FileIndex.list(root: root)
-    print("list: \(entries.count) files in \(ms(t1))")
-    var ten = Array(entries.prefix(10_000))
-    var k = 0
-    while ten.count < 10_000 && !entries.isEmpty { ten.append(FileIndex.Entry("copy\(k)/" + entries[k % entries.count].path)); k += 1 }
-    for q in ["main", "ed", "s", "swiftfile", "a/b/c"] {
-        let t = Date()
-        let top = FileIndex.rank(ten, q)
-        print("rank 10k \"\(q)\": \(ms(t)), top \(top.count)")
-    }
-    let t2 = Date()
-    let big = (0..<100_000).map { FileIndex.Entry("pkg\($0 % 300)/sub\($0 % 17)/file\($0).swift") }
-    print("build 100k entries: \(ms(t2))")
-    let t3 = Date()
-    _ = FileIndex.rank(big, "fi")
-    print("rank 100k \"fi\": \(ms(t3))")
-}
