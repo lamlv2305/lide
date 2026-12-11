@@ -66,4 +66,6 @@ Spec: spec.md. Brief: context.md. Size L, run as 3 batches, every merge leaves a
 - [x] r5 find & replace restored, r6 dead code removed - merged e539cb3
 - [x] verifier round 2 at 5e8cddb: checks 1-8,10-12 PASS, 9 PARTIAL; --search-check PASS; --edit-check found gutter bug -> r8 fixed (root cause: clip scrolled before ruler inset), r10 trust for run, r11 check fix -> edit-check ok at 35faf22
 - [x] security delta re-check: no crit/high/med; lows fixed in r8 (replaceAll off main), r9 (trust depth)
-Status: VERIFYING (round 2)
+- [x] r12 anchored regex replace, r13 alert text, r7 reverted - merged; reviewer SHIP at 5efc675
+Status: DONE except Done check 9 (live screenshot needs Screen Recording permission; human to look once)
+Open items: Rust/TS LSP unverified (servers not installed); Replace skips zero-length regex matches (e.g. ^ -> "> "); large-file Find Next window can false-match ^ at window start; Replace All ~0.5 s on thousands of matches (accepted); save drops owner/ACL/xattr (accepted); build/lide.app stale (rebuild after quitting PID 49262).
