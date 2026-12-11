@@ -497,9 +497,13 @@ final class EditorArea: NSObject, NSTextViewDelegate {
     /// Everything that must not run on half a file: LSP open, git bars, the full paint.
     private func finishLoad(_ d: Doc) {
         if let why = d.readOnlyReason { alert("\(d.url.lastPathComponent) is \(why), so it is open read-only and will not be saved.") }
+        let t0 = Date()
         if d.hasGrammar { d.startSyntax { [weak self, weak d] in if let self, let d { self.paint(d) } } } else { paint(d) }
+        trace("  finishLoad syntax start", since: t0)
+        let t1 = Date()
         if !d.large && d.readOnlyReason == nil && !Bench.active { LSPHub.shared.attach(d) }
         loadBase(d)
+        trace("  finishLoad attach+base", since: t1)
     }
 
     // MARK: git change bars
@@ -618,7 +622,7 @@ final class EditorArea: NSObject, NSTextViewDelegate {
         let length = d.textView.textStorage!.length
         let ranges: [NSRange]
         if d.syntax.repaint.isEmpty {
-            let w = d.paintWindow(margin: 3000)
+            let w = d.paintWindow(margin: d.syntax.ts == nil ? 0 : 3000) // quick parse: just the screen, a wider repaint costs a stall while the file loads
             d.painted = w
             ranges = [w]
         } else {
