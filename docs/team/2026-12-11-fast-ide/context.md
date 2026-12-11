@@ -65,6 +65,10 @@ Layout: unified title bar (traffic lights inside, project name + git branch), le
 - Search.swift/FileIndex.swift (t7): `RgRun.start(args, exe:, parse:, onBatch:, onEnd:)`, `cancel()`; `FileIndex.shared.paths/refresh/search(root, query, limit, done:)`, `FileIndex.rows(paths, query:) -> [ListRow]`; `searchSelfTest()`, `searchBench(root:)` (run on main). PalettePanel filter is sync: use FileIndex.search and set items in done.
 - Bench numbers: 100 MB first chunk ~30-60 ms; big.go edit p95 ~11 ms.
 
+## Merged in B3
+- EditorUI.swift (t6a): EditorArea.onStatus, showFind, findNext, findPrevious, goToDefinition, showHover, triggerCompletion, closeTab, nextTab, prevTab, openFile(_:select:), runUICheck(path:) -> Int32, editorUISelfTest. Squiggles = temp attribute + custom draw in EditorTextView. Find has no replace.
+- Chrome (t6b): UI/Chrome.swift RootView (TitleBar | ChromeSplit | StatusBar), PaletteHost, AppDelegate.extraCommands (title, hint, run), rootView.status.info, Render.swift --render <dir> <project> [file].
+
 ## Commands
 - Build: `swift build 2>&1 | tail -30` (release: `swift build -c release`).
 - Tests: `.build/debug/lide --selftest` -> prints "selftest ok" (precondition crash = fail). Add new checks to selfTest or a function it calls.

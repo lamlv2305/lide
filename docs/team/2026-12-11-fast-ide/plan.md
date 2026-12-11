@@ -51,7 +51,7 @@ Spec: spec.md. Brief: context.md. Size L, run as 3 batches, every merge leaves a
 - [x] t4 app icon + Zed UI views - merged 1869a72
 - [x] t5 language packs + tree-sitter wiring - merged b9f284d
 - [x] t7 fast project search + file index - merged 0218cf4
-- [ ] t6a editor area: tabs, find bar, LSP UI - merged
+- [x] t6a editor area: tabs, find bar, LSP UI - merged c529569
 - [x] t6b window chrome + palettes + render - merged fd19788
 - [ ] t6c wire status/commands/ui-check - merged
 - [ ] security-reviewer: no open critical/high
