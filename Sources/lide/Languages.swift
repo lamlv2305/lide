@@ -1,0 +1,227 @@
+import AppKit
+
+/// One table drives everything per language: file extensions, LSP, tree-sitter grammar, comments, indent.
+/// Language packs are compiled in; there is no plugin loading.
+struct LanguagePack {
+    let lang: Lang
+    let extensions: [String]
+    let lspId: String
+    let server: (cmd: String, args: [String])?
+    let ts: TSLang? // nil: no grammar (md, json, yaml still use the regex colors in Highlight.swift)
+    let lineComment: String?
+    let indent: Int? // default indent when the file shows none: 0 = tab, n = n spaces, nil = the user's setting
+
+    static let table: [LanguagePack] = [
+        LanguagePack(lang: .go, extensions: ["go"], lspId: "go", server: ("gopls", []), ts: .go, lineComment: "//", indent: 0),
+        LanguagePack(lang: .rust, extensions: ["rs"], lspId: "rust", server: ("rust-analyzer", []), ts: .rust, lineComment: "//", indent: 4),
+        LanguagePack(lang: .js, extensions: ["js", "mjs", "cjs"], lspId: "javascript", server: ("typescript-language-server", ["--stdio"]), ts: .js, lineComment: "//", indent: 2),
+        LanguagePack(lang: .jsx, extensions: ["jsx"], lspId: "javascriptreact", server: ("typescript-language-server", ["--stdio"]), ts: .jsx, lineComment: "//", indent: 2),
+        LanguagePack(lang: .ts, extensions: ["ts", "mts", "cts"], lspId: "typescript", server: ("typescript-language-server", ["--stdio"]), ts: .ts, lineComment: "//", indent: 2),
+        LanguagePack(lang: .tsx, extensions: ["tsx"], lspId: "typescriptreact", server: ("typescript-language-server", ["--stdio"]), ts: .tsx, lineComment: "//", indent: 2),
+        LanguagePack(lang: .md, extensions: ["md", "markdown"], lspId: "markdown", server: nil, ts: nil, lineComment: nil, indent: nil),
+        LanguagePack(lang: .json, extensions: ["json", "jsonc"], lspId: "json", server: nil, ts: nil, lineComment: nil, indent: 2),
+        LanguagePack(lang: .yaml, extensions: ["yaml", "yml"], lspId: "yaml", server: nil, ts: nil, lineComment: "#", indent: 2),
+    ]
+    private static let byExtension: [String: LanguagePack] = Dictionary(table.flatMap { p in p.extensions.map { ($0, p) } }) { a, _ in a }
+    private static let byLang: [Lang: LanguagePack] = Dictionary(uniqueKeysWithValues: table.map { ($0.lang, $0) })
+
+    static func forExtension(_ ext: String) -> LanguagePack? { byExtension[ext.lowercased()] }
+    static func of(_ l: Lang) -> LanguagePack { byLang[l]! }
+}
+
+/// A thin name for a pack; the rest of the editor keeps asking it for lspId and server.
+enum Lang: Hashable {
+    case go, rust, js, jsx, ts, tsx, md, json, yaml
+
+    init?(_ url: URL) {
+        guard let p = LanguagePack.forExtension(url.pathExtension) else { return nil }
+        self = p.lang
+    }
+
+    var pack: LanguagePack { LanguagePack.of(self) }
+    var lspId: String { pack.lspId }
+    var server: (cmd: String, args: [String])? { pack.server }
+}
+
+extension Pal {
+    /// Color for a capture or token name, walking "a.b.c" -> "a.b" -> "a". nil when the theme has nothing for it.
+    func known(_ capture: String) -> NSColor? {
+        var k = Substring(capture)
+        while true {
+            if let c = syntax[String(k)] { return c }
+            guard let i = k.lastIndex(of: ".") else { return nil }
+            k = k[..<i]
+        }
+    }
+}
+
+/// LSP semantic token types that add something tree-sitter cannot know (type vs variable, method vs function).
+/// The others (keyword, string, comment, number, variable) are left to tree-sitter.
+func captureForToken(_ t: String) -> String? {
+    switch t {
+    case "type", "class", "interface", "struct", "enum", "typeParameter", "namespace": "type"
+    case "function", "macro", "decorator": "function"
+    case "method": "function.method"
+    case "enumMember": "constant"
+    case "parameter": "variable.parameter"
+    case "property": "property"
+    default: nil
+    }
+}
+
+/// Tree-sitter state of one Doc. The first parse runs off the main thread on an immutable copy; edits and highlights run on main.
+final class SyntaxState {
+    var ts: TSDoc? // nil until the first parse is done
+    var parsing = false
+    var repaint: [NSRange] = [] // changed since the last paint, new coordinates
+}
+
+extension Doc {
+    var hasGrammar: Bool { lang?.pack.ts != nil && !large }
+
+    /// Parse the whole text off main, then call done on main. If the text changed meanwhile, parse again.
+    func startSyntax(done: @escaping () -> Void) {
+        guard let tl = lang?.pack.ts, !large, !syntax.parsing, syntax.ts == nil else { return }
+        syntax.parsing = true
+        let snap = ns.copy() as! NSString
+        let mark = edits
+        DispatchQueue.global(qos: .userInitiated).async {
+            let t = TSDoc(tl, text: snap)
+            DispatchQueue.main.async { [weak self] in
+                guard let self, !self.cancelled else { return }
+                self.syntax.parsing = false
+                if self.edits != mark { self.startSyntax(done: done); return }
+                self.syntax.ts = t
+                done()
+            }
+        }
+    }
+
+    /// From didProcessEditing: range is the edited range in the new text.
+    func syntaxEdited(_ range: NSRange, delta: Int) {
+        guard let t = syntax.ts else { return }
+        let old = NSRange(location: range.location, length: range.length - delta)
+        syntax.repaint += t.edit(range: old, newLength: range.length, text: ns)
+        syntax.repaint.append(range)
+    }
+
+    /// Ranges to repaint: what changed, snapped to lines, inside the viewport. Anything changed outside it forgets the painted window.
+    func takeRepaint() -> [NSRange] {
+        let ns = self.ns, view = visibleChars
+        let seen = NSRange(location: max(0, view.location - 2000), length: view.length + 4000)
+        var out: [NSRange] = []
+        for r in syntax.repaint.sorted(by: { $0.location < $1.location }) {
+            let r = NSIntersectionRange(NSRange(location: 0, length: ns.length), r)
+            let lines = ns.lineRange(for: r)
+            let inside = NSIntersectionRange(lines, seen)
+            if inside.length == 0 && lines.length > 0 { painted = NSRange(location: 0, length: 0); continue }
+            if let last = out.last, NSMaxRange(last) >= inside.location { out[out.count - 1] = NSUnionRange(last, inside) } else { out.append(inside) }
+        }
+        syntax.repaint = []
+        return out
+    }
+}
+
+/// Tests for packs, the Doc tree-sitter session, the edit feed to LSP, and the data-safety rules of open.
+func syntaxSelfTest() {
+    for (ext, want) in [("go", Lang.go), ("rs", .rust), ("js", .js), ("mjs", .js), ("cjs", .js), ("jsx", .jsx), ("ts", .ts), ("tsx", .tsx),
+                        ("md", .md), ("json", .json), ("yaml", .yaml), ("yml", .yaml), ("GO", .go)] {
+        precondition(LanguagePack.forExtension(ext)?.lang == want, "pack for .\(ext)")
+    }
+    precondition(LanguagePack.forExtension("txt") == nil && Lang(URL(fileURLWithPath: "/x/Makefile")) == nil, "unknown extension has no pack")
+    precondition(Lang.rust.server?.cmd == "rust-analyzer" && Lang.tsx.lspId == "typescriptreact" && Lang.md.server == nil, "pack fields")
+    func spin(_ secs: Double, until ok: () -> Bool) {
+        let end = Date(timeIntervalSinceNow: secs)
+        while !ok() && Date() < end { RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.01)) }
+    }
+    func caps(_ t: TSDoc, _ s: NSString) -> String { t.highlight(NSRange(location: 0, length: s.length)).map { "\($0.0.location),\($0.0.length),\($0.1)" }.joined(separator: ";") }
+
+    // a real Doc: edits reach tree-sitter and the LSP feed in the form t3's shadow expects
+    let doc = Doc(url: URL(fileURLWithPath: "/tmp/x.go"), text: "package x\n\nfunc a() int {\n\treturn 1\n}\n\nfunc b() string {\n\treturn \"s\"\n}\n")
+    var ready = false
+    doc.startSyntax { ready = true }
+    spin(10) { ready }
+    precondition(ready && doc.syntax.ts != nil, "first parse")
+    let shadow = LSPShadow(doc.ns.copy() as! NSString, version: 1)
+    var fed = 0
+    doc.editHook = { r, d, t in
+        fed += 1
+        precondition(shadow.applyEdit(edited: r, delta: d, text: t) != nil, "shadow refused edit \(r) \(d)")
+    }
+    let area = EditorArea()
+    doc.textView.delegate = area
+    let ts = doc.textView.textStorage!
+    func check(_ what: String) {
+        precondition(shadow.text as String == ts.string, "LSP shadow drifted after \(what)")
+        precondition(doc.starts == lineStarts(ts.string), "line starts drifted after \(what)")
+        let s = ts.mutableString.copy() as! NSString
+        precondition(caps(doc.syntax.ts!, s) == caps(TSDoc(.go, text: s), s), "tree-sitter drifted after \(what)")
+    }
+    let tv = doc.textView
+    ts.replaceCharacters(in: NSRange(location: 0, length: 0), with: "// top\n")
+    check("insert line")
+    let a = ts.mutableString.range(of: "func a() int {\n\treturn 1\n}\n\n")
+    ts.replaceCharacters(in: a, with: "") // multi-line delete
+    check("multi-line delete")
+    ts.beginEditing() // batched: two replaces, one didProcessEditing
+    ts.replaceCharacters(in: ts.mutableString.range(of: "string"), with: "int")
+    ts.replaceCharacters(in: ts.mutableString.range(of: "\"s\""), with: "42")
+    ts.endEditing()
+    check("batched replace")
+    let at = ts.mutableString.range(of: "42").location
+    tv.insertText("77", replacementRange: NSRange(location: at, length: 0))
+    spin(0.02) { false }
+    check("typing")
+    // undo is a plain reverse replace on the storage (headless, the text view registers no undo): same edit path
+    ts.replaceCharacters(in: NSRange(location: at, length: 2), with: "")
+    check("undo")
+    ts.replaceCharacters(in: NSRange(location: at, length: 0), with: "77")
+    check("redo")
+    precondition(fed >= 6, "edits fed: \(fed)")
+    var rng = SystemRandomNumberGenerator()
+    for i in 0..<200 { // random edits, including ones that break the syntax
+        let len = ts.length, loc = Int.random(in: 0...len, using: &rng), del = Int.random(in: 0...min(4, len - loc), using: &rng)
+        ts.replaceCharacters(in: NSRange(location: loc, length: del), with: ["", "x", "\n", "{", "}", "\"", "a\nb", "func "].randomElement(using: &rng)!)
+        if i % 10 == 0 { check("random edit \(i)") }
+    }
+    check("random edits")
+
+    // data safety: invalid UTF-8 opens read-only and is never written back; a file that shrinks while loading does not crash
+    var alerts: [String] = []
+    alertSink = { alerts.append($0) }
+    Bench.active = true // no LSP in tests
+    let dir = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("lide-selftest-\(getpid())")
+    try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: dir); alertSink = nil }
+    let host = EditorArea()
+    func open(_ name: String, _ data: Data) -> Doc {
+        let u = dir.appendingPathComponent(name)
+        try? data.write(to: u)
+        host.open(u)
+        let d = host.current!
+        spin(20) { d.loaded }
+        precondition(d.loaded, "\(name) loaded")
+        return d
+    }
+    let bad = Data([0x61, 0x0A, 0xFF, 0xFE, 0x0A])
+    let d1 = open("bad.txt", bad)
+    precondition(d1.readOnlyReason != nil && !d1.textView.isEditable, "invalid UTF-8 opens read-only")
+    host.saveCurrent()
+    precondition(alerts.last?.contains("read-only") == true && (try? Data(contentsOf: dir.appendingPathComponent("bad.txt"))) == bad, "save refused, bytes untouched")
+    var big = Data(repeating: 0x61, count: 40) + Data([0x0A]) // 3 MB of lines, one bad byte in a later slice
+    while big.count < 3_000_000 { big += big.prefix(big.count) }
+    big.append(contentsOf: [0x62, 0xFF, 0x0A])
+    let d2 = open("big-bad.txt", big)
+    precondition(d2.readOnlyReason != nil && d2.textView.textStorage!.length == big.count, "invalid byte in a later slice")
+    let good = Data(big.prefix(3_000_000))
+    let u3 = dir.appendingPathComponent("shrink.txt")
+    try? good.write(to: u3)
+    host.open(u3)
+    let d3 = host.current!
+    if let fh = try? FileHandle(forWritingTo: u3) { try? fh.truncate(atOffset: 10); try? fh.close() } // gone while loading: mapped reads would SIGBUS
+    spin(20) { d3.loaded }
+    precondition(d3.loaded && d3.readOnlyReason == nil, "file shrank during load")
+    let d4 = open("ok.txt", Data("héllo\n".utf8))
+    precondition(d4.readOnlyReason == nil && d4.textView.isEditable, "valid UTF-8 stays editable")
+    print("syntax selftest ok")
+}

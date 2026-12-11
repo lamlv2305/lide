@@ -47,27 +47,9 @@ struct Rule {
 }
 
 enum Highlighter {
-    static let call = Rule(#"\b([A-Za-z_$][\w$]*)(?=\s*\()"#, Theme.function)
     static let num = Rule(#"\b(?:0[xX][0-9a-fA-F_]+|\d[\d_]*(?:\.\d+)?(?:[eE][+-]?\d+)?)\b"#, Theme.number)
     // comments and strings in one pass, so "//" inside a string stays a string
-    static let goText = Rule(#"(//[^\n]*|/\*[\s\S]*?\*/)|("(?:\\.|[^"\\\n])*"|`[^`]*`|'(?:\\.|[^'\\\n])*')"#, Theme.comment, Theme.string)
     static let jsText = Rule(#"(//[^\n]*|/\*[\s\S]*?\*/)|("(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\])*`)"#, Theme.comment, Theme.string)
-
-    static let go: [Rule] = [
-        num, call,
-        Rule(#"\b(?:bool|byte|complex64|complex128|error|float32|float64|int|int8|int16|int32|int64|rune|string|uint|uint8|uint16|uint32|uint64|uintptr|any|comparable)\b"#, Theme.type),
-        Rule(#"\b(?:true|false|nil|iota)\b"#, Theme.constant),
-        Rule(#"\b(?:break|case|chan|const|continue|default|defer|else|fallthrough|for|func|go|goto|if|import|interface|map|package|range|return|select|struct|switch|type|var)\b"#, Theme.keyword),
-        goText,
-    ]
-
-    static let js: [Rule] = [
-        num, call,
-        Rule(#"</?([A-Za-z][\w.]*)(?=[\s/>])"#, Theme.tag), // JSX tags
-        Rule(#"\b(?:true|false|null|undefined|this|NaN|Infinity)\b"#, Theme.constant),
-        Rule(#"\b(?:as|async|await|break|case|catch|class|const|continue|debugger|default|delete|do|else|enum|export|extends|finally|for|from|function|if|implements|import|in|instanceof|interface|let|new|of|private|protected|public|readonly|return|static|super|switch|throw|try|type|typeof|var|void|while|with|yield)\b"#, Theme.keyword),
-        jsText,
-    ]
 
     static let md: [Rule] = [
         Rule(#"^\s*(?:[-*+]|\d+\.)\s"#, Theme.type, lines: true),
@@ -99,11 +81,10 @@ enum Highlighter {
 
     static func spans(_ s: String, _ lang: Lang) -> [(NSRange, NSColor)] {
         let rules: [Rule] = switch lang {
-        case .go: go
         case .md: md
         case .json: json
         case .yaml: yaml
-        case .js, .jsx, .ts, .tsx: js
+        case .go, .rust, .js, .jsx, .ts, .tsx: [] // tree-sitter (see Languages.swift)
         }
         let full = NSRange(location: 0, length: (s as NSString).length)
         var out: [(NSRange, NSColor)] = []
@@ -158,12 +139,12 @@ func selfTest() {
     precondition(toks.map { $0.0 } == [NSRange(location: 0, length: 3), NSRange(location: 12, length: 4), NSRange(location: 17, length: 2)], "decode: \(toks)")
     precondition(toks.map { $0.1 } == ["keyword", "function", "keyword"])
 
-    let src = #"s := "http://x" // note"#
-    let spans = Highlighter.spans(src, .go)
-    let ns = src as NSString
-    let last = { (word: String) in spans.last { ns.substring(with: $0.0).contains(word) }?.1 }
-    precondition(last("http") == Theme.string, "// inside a string must stay a string")
-    precondition(last("note") == Theme.comment)
+    treeSitterSelfTest()
+    lspSelfTest()
+    let src = #"func f() { s := "http://x" // note"# + "\n}\n" as NSString
+    let goCaps = TSDoc(.go, text: src).highlight(NSRange(location: 0, length: src.length)).map { "\(src.substring(with: $0.0))|\($0.1)" }
+    precondition(goCaps.contains("\"http://x\"|string") && goCaps.contains("// note|comment"), "// inside a string stays a string: \(goCaps)")
+    syntaxSelfTest()
     let porcelain = Data("M  a.go\u{0}?? docs/new.md\u{0}R  src/new.go\u{0}src/old.go\u{0} D gone.go\u{0}UU src/c.go\u{0}A  added.go\u{0}!! node_modules/\u{0}!! .env\u{0}".utf8)
     let (st, ign) = GitStatus.parse(porcelain)
     precondition(ign == ["node_modules", ".env"], "ignored: \(ign)")
@@ -231,9 +212,11 @@ func selfTest() {
     }
     // streaming open: cuts land after a newline or before a lead byte, slices rebuild the same line starts
     let bytes = Data("ab\ncafé\n日本語\nxyz".utf8)
-    precondition(Doc.cut(bytes, from: 0, max: 5) == 3, "cut after newline")
-    precondition(Doc.cut(Data("日本語".utf8), from: 0, max: 4) == 3, "cut before lead byte")
-    precondition(Doc.decode(Data([0x61, 0xFF, 0x62]), 0..<3) as String == "a\u{FFFD}b", "lossy decode")
+    precondition(Doc.cutEnd(bytes) == 19, "cut after the last newline: \(Doc.cutEnd(bytes))")
+    precondition(Doc.cutEnd(Data("日本語".utf8.prefix(8))) == 6, "cut before an unfinished character")
+    precondition(Doc.cutEnd(Data("日本語".utf8)) == 9, "complete characters stay")
+    let lossy = Doc.decode(Data([0x61, 0xFF, 0x62]))
+    precondition(lossy.text as String == "a\u{FFFD}b" && !lossy.valid && Doc.decode(Data("é".utf8)).valid, "lossy decode")
     var col = 0
     let txt = "a\n\tb\n日本語\nz" as NSString
     let one = Doc.scan(txt, base: 0, tab: 4, col: &col)

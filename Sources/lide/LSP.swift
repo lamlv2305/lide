@@ -507,8 +507,8 @@ private func lspPlan(_ ext: String) -> (langId: String, server: (cmd: String, ar
     case "js", "jsx", "mjs", "cjs":
         return (ext == "jsx" ? "javascriptreact" : "javascript", nil, "lideCheckTarget",
                 "\nfunction lideCheckTarget() { return 1 }\n\nfunction lideCheckUse() { return lideCheckTarget() }\n", "\nconst lideBad = ;\n")
-    case "rs": // ponytail: local table until the language pack table lands
-        return ("rust", ("rust-analyzer", []), "lide_check_target",
+    case "rs":
+        return ("rust", nil, "lide_check_target",
                 "\nfn lide_check_target() -> i32 { 1 }\n\nfn lide_check_use() -> i32 { lide_check_target() }\n", "\nfn lide_bad() { let _x: i32 = \"s\"; }\n")
     default: return nil
     }
@@ -583,7 +583,7 @@ func lspCheck(_ path: String) -> Never {
     let version = d.version + 1
     let at = (text as NSString).length
     d.textView.textStorage?.replaceCharacters(in: NSRange(location: at, length: 0), with: plan.bad)
-    client.edit(url: url, editedRange: NSRange(location: at, length: (plan.bad as NSString).length), delta: (plan.bad as NSString).length, text: plan.bad, version: version)
+    // no client.edit here: the Doc feeds every storage edit to its client itself (didProcessEditing)
     let gotDiag = lspWait(30) { diags.contains { $0.severity == 1 } }
     let first = diags.first { $0.severity == 1 }
     report("diagnostics", gotDiag, gotDiag ? "\(diags.count) total, first error line \(first!.range.start.line + 1): \(first!.message.prefix(60))" : "no error published in 30 s")

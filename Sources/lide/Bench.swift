@@ -84,7 +84,8 @@ enum Bench {
         spin { doc!.loaded }
         loaded = now() - t0
         stall.stop()
-        Bench.spin(until: { false }, for: 0.4) // let the async paint land
+        spin(until: { doc!.syntax.ts != nil || !doc!.hasGrammar }, for: 20)
+        spin(until: { false }, for: 0.3) // let the paint land
         shot = frame(doc!, w)
         if let png, let data = shot?.representation(using: .png, properties: [:]) { try? data.write(to: URL(fileURLWithPath: png)) }
         frame(doc!, w)
@@ -103,6 +104,9 @@ enum Bench {
         editor.open(URL(fileURLWithPath: path))
         let d = editor.current!
         spin { d.loaded }
+        spin(until: { d.syntax.ts != nil || !d.hasGrammar }, for: 20) // tree-sitter's first parse
+        d.editHook = { _, _, _ in } // the LSP feed: substring of the edit is built, as it would be for a client
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.2)) // first paint
         let tv = d.textView, ts = tv.textStorage!
         w.makeFirstResponder(tv)
         frame(d, w)
