@@ -42,6 +42,7 @@ final class Doc: NSObject, NSTextStorageDelegate {
     var large = false // over 8 MB: no LSP, later no tree-sitter
     var cancelled = false // closed while loading
     private(set) var loading = false // slices are appending: edit side effects off
+    var hasBOM = false // the file began with a UTF-8 byte order mark: decoding drops it, save writes it back
     var readOnlyReason: String? // not valid UTF-8, read error, over the size cap: shown, never edited or saved
     var onDisk: DiskStamp? // size and mtime when the file was opened (or last saved): save asks if the disk moved on
     let syntax = SyntaxState()
@@ -463,6 +464,7 @@ final class EditorArea: NSObject, NSTextViewDelegate {
         let d = Doc(url: url, text: text as String)
         d.large = size > Doc.largeBytes
         d.onDisk = stamp
+        d.hasBOM = head.starts(with: [0xEF, 0xBB, 0xBF])
         if !valid { d.markInvalid() }
         trace("  Doc init", since: t1)
         d.textView.delegate = self
@@ -482,6 +484,7 @@ final class EditorArea: NSObject, NSTextViewDelegate {
         let t2 = Date()
         show(d)
         trace("  show", since: t2)
+        if !whole { d.quickSyntax() } // colors for the first screen now; the full parse comes when the load is done
         paint(d)
         if whole {
             try? fh.close()
@@ -535,14 +538,18 @@ final class EditorArea: NSObject, NSTextViewDelegate {
     }
 
     /// Select line/col/len (1-based line, UTF-16 col) in the current doc. rg read the disk, so clamp to the buffer.
+    /// While the file still streams in the line table is short, so the jump waits for the load.
     func select(line: Int, col: Int, len: Int) {
         guard let d = current else { return }
-        let starts = d.starts, length = d.ns.length
-        let loc = min(starts[min(max(line - 1, 0), starts.count - 1)] + col, length)
-        let r = NSRange(location: loc, length: min(len, length - loc))
-        d.textView.setSelectedRange(r)
-        d.textView.scrollRangeToVisible(r)
-        d.textView.showFindIndicator(for: r)
+        whenLoaded(d) { [weak d] in
+            guard let d else { return }
+            let starts = d.starts, length = d.ns.length
+            let loc = min(starts[min(max(line - 1, 0), starts.count - 1)] + col, length)
+            let r = NSRange(location: loc, length: min(len, length - loc))
+            d.textView.setSelectedRange(r)
+            d.textView.scrollRangeToVisible(r)
+            d.textView.showFindIndicator(for: r)
+        }
     }
 
     func textViewDidChangeSelection(_ n: Notification) {
@@ -606,7 +613,7 @@ final class EditorArea: NSObject, NSTextViewDelegate {
     /// Tree-sitter colors, on main: the lines around the screen, or after an edit only the changed lines in view.
     /// LSP semantic tokens go on top. Not ready yet (first parse running) or large file: plain text.
     private func paintSyntax(_ d: Doc) {
-        guard let t = d.syntax.ts, let lm = d.textView.layoutManager else { return }
+        guard let t = d.syntax.ts ?? d.syntax.quick, let lm = d.textView.layoutManager else { return }
         let t0 = Date()
         let length = d.textView.textStorage!.length
         let ranges: [NSRange]
@@ -744,7 +751,8 @@ final class EditorArea: NSObject, NSTextViewDelegate {
             guard DiskWrite.confirm("\(name) changed on disk since you opened it. Overwrite it with the text in the editor?") else { return false }
         }
         do {
-            let data = Data((d.ns as String).utf8)
+            var data = d.hasBOM ? Data([0xEF, 0xBB, 0xBF]) : Data()
+            data.append(contentsOf: (d.ns as String).utf8)
             try DiskWrite.writeAtomically(data, to: target, mode: now?.mode)
             d.onDisk = DiskWrite.stamp(target.path)
             d.dirty = false

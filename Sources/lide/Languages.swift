@@ -73,11 +73,23 @@ func captureForToken(_ t: String) -> String? {
 final class SyntaxState {
     var ts: TSDoc? // nil until the first parse is done
     var parsing = false
+    var quick: TSDoc? // throwaway parse of the text up to the first screen, until the full parse lands
     var repaint: [NSRange] = [] // changed since the last paint, new coordinates
 }
 
 extension Doc {
     var hasGrammar: Bool { lang?.pack.ts != nil && !large }
+
+    /// Big file, first chunk showing: parse only the text up to the end of the first screen so it has colors at once.
+    /// Not used for edits: the full parse replaces it.
+    func quickSyntax() {
+        guard let tl = lang?.pack.ts, !large, syntax.ts == nil, syntax.quick == nil else { return }
+        let w = paintWindow(margin: 3000)
+        let ns = self.ns
+        guard NSMaxRange(w) <= 100_000, NSMaxRange(w) < ns.length else { return }
+        let cut = ns.lineRange(for: NSRange(location: NSMaxRange(w), length: 0)).upperBound
+        syntax.quick = TSDoc(tl, text: ns.substring(with: NSRange(location: 0, length: cut)) as NSString)
+    }
 
     /// Parse the whole text off main, then call done on main. If the text changed meanwhile, parse again.
     func startSyntax(done: @escaping () -> Void) {
@@ -92,6 +104,7 @@ extension Doc {
                 self.syntax.parsing = false
                 if self.edits != mark { self.startSyntax(done: done); return }
                 self.syntax.ts = t
+                self.syntax.quick = nil
                 done()
             }
         }

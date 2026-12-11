@@ -20,6 +20,7 @@ final class EditorUIState {
     // find
     var matches: [NSRange] = []
     var findToken = 0
+    var stepToken = 0 // latest background Find Next in a window (large file or list not ready)
     var findPainted = NSRange(location: 0, length: 0)
     var findWork: DispatchWorkItem?
     // hover
@@ -207,7 +208,7 @@ extension EditorArea {
 
     private func sameFile(_ a: URL, _ b: URL) -> Bool { a == b || a.resolvingSymlinksInPath().path == b.resolvingSymlinksInPath().path }
 
-    private func whenLoaded(_ d: Doc, _ tries: Int = 300, _ f: @escaping () -> Void) {
+    func whenLoaded(_ d: Doc, _ tries: Int = 300, _ f: @escaping () -> Void) {
         if d.loaded { f() } else if tries > 0 { DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) { [weak self] in self?.whenLoaded(d, tries - 1, f) } }
     }
 
@@ -392,14 +393,29 @@ extension EditorArea {
             target = forward ? (ui.matches.first { $0.location >= NSMaxRange(sel) } ?? ui.matches.first)
                              : (ui.matches.last { NSMaxRange($0) <= sel.location } ?? ui.matches.last)
         } else if let re = FindEngine.regex(findBar.options) { // no list yet (still searching) or a large file: look in a window around the caret
+            // on a background copy of the window; the selection moves when it answers
             let len = d.ns.length, span = 8 << 20
             let from = min(NSMaxRange(sel), len)
             let range = forward ? NSRange(location: from, length: min(span, len - from))
                                 : NSRange(location: max(0, sel.location - span), length: min(span, sel.location))
-            let ms = re.matches(in: d.ns as String, options: [], range: range).map(\.range).filter { $0.length > 0 }
-            target = forward ? ms.first : ms.last
+            let snap = d.ns.substring(with: range) as NSString, mark = d.edits
+            ui.stepToken += 1
+            let token = ui.stepToken
+            DispatchQueue.global(qos: .userInitiated).async { [weak self, weak d] in
+                let ms = re.matches(in: snap as String, options: [], range: NSRange(location: 0, length: snap.length)).map(\.range).filter { $0.length > 0 }
+                let hit = (forward ? ms.first : ms.last).map { NSRange(location: $0.location + range.location, length: $0.length) }
+                DispatchQueue.main.async {
+                    guard let self, let d, token == self.ui.stepToken, d.edits == mark, d === self.current, let t = hit else { return }
+                    self.jumpToMatch(d, t)
+                }
+            }
+            return
         }
         guard let t = target else { return }
+        jumpToMatch(d, t)
+    }
+
+    private func jumpToMatch(_ d: Doc, _ t: NSRange) {
         d.textView.setSelectedRange(t)
         d.textView.scrollRangeToVisible(t)
         d.textView.showFindIndicator(for: t)
@@ -541,7 +557,12 @@ extension EditorArea {
         let caret = d.textView.selectedRange().location
         var r = NSRange(location: ui.wordStart, length: max(0, caret - ui.wordStart))
         var text = it.insertText
-        if let e = it.edit { r = d.nsRange(e.range); text = e.newText }
+        if let e = it.edit {
+            r = d.nsRange(e.range); text = e.newText
+            // the server's range is from when the list was asked; the user typed on since: take the typed letters too (same line only)
+            let end = NSMaxRange(r)
+            if caret > end, caret <= d.ns.length, !d.ns.substring(with: NSRange(location: end, length: caret - end)).contains("\n") { r.length = caret - r.location }
+        }
         closeCompletion()
         r = NSIntersectionRange(r, NSRange(location: 0, length: d.ns.length))
         d.textView.insertText(stripSnippet(text), replacementRange: r)
@@ -727,10 +748,14 @@ func runUICheck(path: String) -> Int32 {
     type(plan.bad)
 
     // diagnostics: marks (the squiggle attribute) over the bad code, a gutter dot, counts in the status
-    let gotDiag = wait(30) { d.diagCounts.errors > 0 }
-    var marked = false
-    var i = badAt
-    while i < ns.length { var run = NSRange(location: 0, length: 0); if lm.temporaryAttribute(.lideDiag, atCharacterIndex: i, longestEffectiveRange: &run, in: NSRange(location: 0, length: ns.length)) is DiagMark { marked = true; break }; i = max(NSMaxRange(run), i + 1) }
+    // a squiggle at or after the typed text: an error that was already in the file must not satisfy this
+    func markedAfterBad() -> Bool {
+        var i = badAt
+        while i < ns.length { var run = NSRange(location: 0, length: 0); if lm.temporaryAttribute(.lideDiag, atCharacterIndex: i, longestEffectiveRange: &run, in: NSRange(location: 0, length: ns.length)) is DiagMark { return true }; i = max(NSMaxRange(run), i + 1) }
+        return false
+    }
+    let gotDiag = wait(30) { d.diagCounts.errors > 0 && markedAfterBad() }
+    let marked = markedAfterBad()
     let dots = d.diagLines(in: NSRange(location: 0, length: ns.length))
     area.emitStatus()
     report("diagnostics", gotDiag && marked && !dots.isEmpty && (status?.errors ?? 0) > 0,
@@ -858,6 +883,7 @@ func editorUISelfTest() {
     tv.appearance = NSAppearance(named: .darkAqua)
     precondition((tv as! EditorTextView).guideColor.usingColorSpace(.genericGray)!.whiteComponent > 0.5, "guides are light on a dark editor")
     diskSelfTest()
+    reviewSelfTest()
     trustStatusSelfTest()
     print("editor ui selftest ok")
 }
@@ -987,4 +1013,101 @@ func trustStatusSelfTest() {
     precondition(area.statusInfo().lsp == "Restricted", "untrusted folder: Restricted, got \(area.statusInfo().lsp)")
     precondition(LSPHub.trust(dir), "trust the temp root")
     precondition(last != nil && last?.lsp != "Restricted" && area.statusInfo().lsp != "Restricted", "trusted: status leaves Restricted")
+}
+
+/// Fixes from the final review: jump while streaming, stale completion range, BOM, Find Next off main, first colors of a big file.
+func reviewSelfTest() {
+    func spin(_ secs: Double, until ok: () -> Bool) {
+        let end = Date(timeIntervalSinceNow: secs)
+        while !ok() && Date() < end { RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.01)) }
+    }
+    let wasActive = Bench.active
+    Bench.active = true // no LSP
+    let dir = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("lide-review-\(getpid())")
+    try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { Bench.active = wasActive; try? FileManager.default.removeItem(at: dir) }
+    let area = EditorArea()
+    let win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 700), styleMask: [.titled], backing: .buffered, defer: false)
+    win.contentView = area.view
+    win.contentView?.layoutSubtreeIfNeeded()
+    func make(_ name: String, _ s: String) -> URL { let u = dir.appendingPathComponent(name); try? s.write(to: u, atomically: true, encoding: .utf8); return u }
+
+    // jump while the file still streams in lands on the right line
+    var s = ""
+    for i in 0..<60000 { s += "line \(i) of the file\n" }
+    area.open(make("b.txt", s))
+    var d = area.current!
+    precondition(!d.loaded, "the file is bigger than the first chunk, so it is still streaming")
+    area.select(line: 50000, col: 0, len: 4)
+    spin(20) { d.loaded && d.textView.selectedRange().length == 4 }
+    let sel = d.textView.selectedRange()
+    precondition(Doc.lineIndex(d.starts, sel.location) + 1 == 50000 && sel.length == 4, "select while streaming: line \(Doc.lineIndex(d.starts, sel.location) + 1)")
+
+    // completion accepted after typing on: the server's range [0,2) is stale, "fmt" replaces "fmt", not "fmtt"
+    area.open(make("a.txt", "fm\n"))
+    d = area.current!
+    let tv = d.textView
+    tv.setSelectedRange(NSRange(location: 2, length: 0))
+    let edit = (range: LSPRange(start: LSPPosition(line: 0, col: 0), end: LSPPosition(line: 0, col: 2)), newText: "fmt")
+    area.ui.items = [LSPCompletionItem(label: "fmt", kind: 9, detail: nil, insertText: "fmt", edit: edit, sortText: "fmt")]
+    area.ui.wordStart = 0
+    area.ui.incomplete = false
+    area.refilterCompletion(d)
+    tv.insertText("t", replacementRange: tv.selectedRange())
+    area.acceptCompletion(0)
+    precondition(d.ns as String == "fmt\n", "stale completion range: \((d.ns as String).debugDescription)")
+    // text on the next line is never swallowed
+    area.open(make("a2.txt", "fm\nxyz\n"))
+    d = area.current!
+    d.textView.setSelectedRange(NSRange(location: 2, length: 0))
+    area.ui.items = [LSPCompletionItem(label: "fmt", kind: 9, detail: nil, insertText: "fmt", edit: edit, sortText: "fmt")]
+    area.ui.shown = area.ui.items
+    area.acceptCompletion(0)
+    precondition(d.ns as String == "fmt\nxyz\n", "completion at line end: \((d.ns as String).debugDescription)")
+
+    // a UTF-8 byte order mark comes back on save
+    let bom = dir.appendingPathComponent("bom.txt")
+    try? (Data([0xEF, 0xBB, 0xBF]) + Data("hello\r\n".utf8)).write(to: bom)
+    area.open(bom)
+    d = area.current!
+    d.textView.insertText("Z", replacementRange: NSRange(location: d.ns.length, length: 0))
+    area.saveCurrent()
+    precondition([UInt8]((try? Data(contentsOf: bom)) ?? Data()) == [0xEF, 0xBB, 0xBF] + Array("hello\r\nZ".utf8), "BOM kept on save")
+    let plain = make("nobom.txt", "x\n")
+    area.open(plain)
+    d = area.current!
+    d.textView.insertText("Z", replacementRange: NSRange(location: 0, length: 0))
+    area.saveCurrent()
+    precondition([UInt8]((try? Data(contentsOf: plain)) ?? Data()) == Array("Zx\n".utf8), "no BOM added")
+
+    // Find Next in a big file works off the main thread and still lands on the next match
+    var big = ""
+    big.reserveCapacity(10 << 20)
+    for i in 0..<400_000 { big += "row \(i) the end of it\n" }
+    area.open(make("big.txt", big))
+    d = area.current!
+    precondition(d.large, "over 8 MB")
+    spin(60) { d.loaded }
+    area.showFind()
+    area.findBar.set(query: "the")
+    area.runFind()
+    let from = d.ns.length / 2
+    d.textView.setSelectedRange(NSRange(location: from, length: 0))
+    area.findNext()
+    spin(10) { d.textView.selectedRange().location >= from && d.textView.selectedRange().length == 3 }
+    let hit = d.textView.selectedRange()
+    precondition(hit.location >= from && hit.length == 3 && d.ns.substring(with: hit) == "the", "find next in a large file: \(hit)")
+    area.closeFind()
+
+    // a big TS file has colors on its first screen before the load is done
+    var ts = ""
+    let unit = "export function f(a: number, b: string): Promise<void> { const x = [1, 2, 3].map((n) => n * 2); return g(\"s\" + b, x) }\n"
+    while ts.utf8.count < 600_000 { ts += unit }
+    area.open(make("first.ts", ts))
+    d = area.current!
+    precondition(!d.loaded && d.syntax.ts == nil && d.syntax.quick != nil, "quick parse is ready while the load runs")
+    var run = NSRange(location: 0, length: 0)
+    precondition(d.textView.layoutManager?.temporaryAttribute(.foregroundColor, atCharacterIndex: 0, effectiveRange: &run) != nil && d.painted.length > 0, "first screen is colored")
+    spin(60) { d.loaded && d.syntax.ts != nil }
+    precondition(d.syntax.ts != nil && d.syntax.quick == nil, "the full parse replaces the quick one")
 }
