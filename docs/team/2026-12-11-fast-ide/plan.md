@@ -64,6 +64,6 @@ Spec: spec.md. Brief: context.md. Size L, run as 3 batches, every merge leaves a
 - [x] r1/r2/r3 reviewer fixes - merged 90cdf2a
 - [x] reviewer: SHIP (re-review at 0f8d401); nits A/C/D fixed in r4 - merged 72390fd
 - [x] r5 find & replace restored, r6 dead code removed - merged e539cb3
-- [ ] verifier round 2 at e539cb3
-- [ ] security re-check of f6575d5..e539cb3
+- [x] verifier round 2 at 5e8cddb: checks 1-8,10-12 PASS, 9 PARTIAL; --search-check PASS; --edit-check found gutter bug -> r8 fixed (root cause: clip scrolled before ruler inset), r10 trust for run, r11 check fix -> edit-check ok at 35faf22
+- [x] security delta re-check: no crit/high/med; lows fixed in r8 (replaceAll off main), r9 (trust depth)
 Status: VERIFYING (round 2)
