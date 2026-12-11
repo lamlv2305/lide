@@ -53,8 +53,8 @@ Spec: spec.md. Brief: context.md. Size L, run as 3 batches, every merge leaves a
 - [x] t7 fast project search + file index - merged 0218cf4
 - [x] t6a editor area: tabs, find bar, LSP UI - merged c529569
 - [x] t6b window chrome + palettes + render - merged fd19788
-- [ ] t6c wire status/commands/ui-check - merged
+- [x] t6c wire status/commands/ui-check - merged 38e617a
 - [ ] security-reviewer: no open critical/high
 - [ ] verifier: all Done checks PASS
 - [ ] reviewer: SHIP
-Status: BUILDING (B2 merged 20:45, B3 started)
+Status: BUILDING (B3 merged 22:20, security review running)
