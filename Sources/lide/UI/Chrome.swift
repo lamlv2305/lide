@@ -1,0 +1,156 @@
+import AppKit
+
+// Window chrome: unified title bar, split with a 1px border, row views, and the palette overlay.
+
+/// Title bar strip under the traffic lights: project name and git branch, muted.
+final class TitleBar: StyledView {
+    static let height: CGFloat = 38
+    var project = "" { didSet { needsDisplay = true } }
+    var branch = "" { didSet { needsDisplay = true } }
+    override var mouseDownCanMoveWindow: Bool { true }
+
+    override func draw(_ dirty: NSRect) {
+        let p = pal, mid = Self.height / 2
+        p.bar.setFill(); bounds.fill()
+        line(bounds.height - 1, 0, bounds.width, p.border)
+        var x: CGFloat = 84 // clear of the traffic lights
+        x += Style.text(project, x: x, midY: mid, font: .systemFont(ofSize: 13, weight: .medium), color: p.text, maxW: bounds.width - x - 16)
+        if !branch.isEmpty {
+            x += Style.s12
+            Style.symbol("arrow.triangle.branch", 11, p.muted)?.draw(in: NSRect(x: x, y: mid - 7, width: 14, height: 14)); x += 18
+            Style.text(branch, x: x, midY: mid, font: Style.uiSmall, color: p.muted, maxW: max(bounds.width - x - 16, 0))
+        }
+    }
+    override func mouseDown(with e: NSEvent) {
+        if e.clickCount == 2 { window?.zoom(nil) } else { super.mouseDown(with: e) }
+    }
+}
+
+/// Thin split whose divider is the theme border.
+final class ChromeSplit: NSSplitView {
+    override var dividerColor: NSColor { Style.pal(effectiveAppearance).border }
+    override var dividerThickness: CGFloat { 1 }
+}
+
+/// Title bar on top, project panel | editor in the middle, status bar at the bottom.
+final class RootView: StyledView {
+    let titleBar = TitleBar(), split = ChromeSplit(), status = StatusBar()
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        split.isVertical = true
+        split.dividerStyle = .thin
+        split.setHoldingPriority(.defaultHigh, forSubviewAt: 0) // the panel keeps its width on resize
+        for v in [split, titleBar, status] as [NSView] { addSubview(v) }
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    private var placed = false
+    override func layout() {
+        super.layout()
+        let t = TitleBar.height, s = Style.statusH
+        titleBar.frame = NSRect(x: 0, y: 0, width: bounds.width, height: t)
+        status.frame = NSRect(x: 0, y: bounds.height - s, width: bounds.width, height: s)
+        split.frame = NSRect(x: 0, y: t, width: bounds.width, height: max(bounds.height - t - s, 0))
+        if !placed && split.frame.width > 400 { placed = true; DispatchQueue.main.async { self.split.setPosition(260, ofDividerAt: 0) } }
+    }
+}
+
+/// Zed-like row: rounded selected row and a hover tint. Used by the project panel and the search list.
+final class StyledRowView: NSTableRowView {
+    var hover = false { didSet { if hover != oldValue { needsDisplay = true } } }
+    override var isEmphasized: Bool { get { false } set {} }
+    private var pal: Pal { Style.pal(effectiveAppearance) }
+    override func drawBackground(in r: NSRect) {
+        guard hover, !isSelected else { return }
+        pal.hover.setFill(); NSBezierPath(roundedRect: bounds.insetBy(dx: 4, dy: 1), xRadius: 4, yRadius: 4).fill()
+    }
+    override func drawSelection(in r: NSRect) {
+        pal.selectedRow.setFill(); NSBezierPath(roundedRect: bounds.insetBy(dx: 4, dy: 1), xRadius: 4, yRadius: 4).fill()
+    }
+}
+
+/// Outline/table that tells its row views which row the mouse is on.
+final class HoverOutline: NSOutlineView {
+    private var hoverRow = -1
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self))
+    }
+    override func mouseMoved(with e: NSEvent) { setHover(row(at: convert(e.locationInWindow, from: nil))) }
+    override func mouseExited(with e: NSEvent) { setHover(-1) }
+    private func setHover(_ r: Int) {
+        guard r != hoverRow else { return }
+        (rowView(atRow: hoverRow, makeIfNecessary: false) as? StyledRowView)?.hover = false
+        hoverRow = r
+        (rowView(atRow: r, makeIfNecessary: false) as? StyledRowView)?.hover = true
+    }
+}
+
+/// Cmd-P / Shift-Cmd-P: one PalettePanel shown centered near the top of the root view.
+final class PaletteHost {
+    let panel = PalettePanel(frame: NSRect(x: 0, y: 0, width: PalettePanel.width, height: 80))
+    private let catcher = Catcher()
+    private weak var root: NSView?
+    private weak var previous: NSResponder?
+    var isOpen: Bool { panel.superview != nil }
+
+    private final class Catcher: NSView {
+        var onClick: () -> Void = {}
+        override var isFlipped: Bool { true }
+        override func mouseDown(with e: NSEvent) { onClick() }
+    }
+
+    init() {
+        panel.onCancel = { [weak self] in self?.hide() }
+        catcher.onClick = { [weak self] in self?.hide() }
+    }
+
+    /// items are shown as given unless a filter is set; onPick gets the index into the shown rows.
+    func show(in root: NSView, placeholder: String, items: [ListRow], filter: @escaping (String, [ListRow]) -> [ListRow] = fuzzyFilter,
+              onQuery: ((String) -> Void)? = nil, onPick: @escaping (Int) -> Void) {
+        if isOpen { hide() }
+        self.root = root
+        previous = root.window?.firstResponder
+        panel.placeholder = placeholder
+        panel.filter = filter
+        panel.onQuery = onQuery
+        panel.onPick = { [weak self] i in self?.hide(); onPick(i) } // hide first: the editor is key again when the action runs
+        panel.reset()
+        panel.items = items
+        catcher.frame = root.bounds
+        catcher.autoresizingMask = [.width, .height]
+        root.addSubview(catcher)
+        root.addSubview(panel)
+        panel.frame.origin = NSPoint(x: ((root.bounds.width - PalettePanel.width) / 2).rounded(), y: TitleBar.height + 40)
+        panel.autoresizingMask = [.minXMargin, .maxXMargin]
+        panel.focus()
+    }
+
+    func hide() {
+        let w = panel.window
+        panel.removeFromSuperview(); catcher.removeFromSuperview()
+        panel.onQuery = nil
+        if let prev = previous as? NSView, prev.window != nil { w?.makeFirstResponder(prev) } else { w?.makeFirstResponder(nil) }
+    }
+}
+
+extension NSMenu {
+    /// Every actionable leaf as "Menu: Item", with its key hint, for the command palette.
+    func commands(prefix: String = "") -> [(title: String, hint: String, item: NSMenuItem)] {
+        var out: [(String, String, NSMenuItem)] = []
+        for i in items where !i.isSeparatorItem && !i.title.isEmpty {
+            let name = prefix.isEmpty ? i.title : prefix + ": " + i.title
+            if let sub = i.submenu { out += sub.commands(prefix: prefix.isEmpty ? sub.title : name) }
+            else if i.action != nil { out.append((name, i.keyHint, i)) }
+        }
+        return out
+    }
+}
+
+extension NSMenuItem {
+    var keyHint: String {
+        guard !keyEquivalent.isEmpty else { return "" }
+        let m = keyEquivalentModifierMask
+        return (m.contains(.control) ? "⌃" : "") + (m.contains(.option) ? "⌥" : "") + (m.contains(.shift) ? "⇧" : "") + (m.contains(.command) ? "⌘" : "") + keyEquivalent.uppercased()
+    }
+}

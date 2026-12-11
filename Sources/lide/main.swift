@@ -18,6 +18,7 @@ if let i = args.firstIndex(of: "--bench-open"), i + 1 < args.count {
     Bench.open(args[i + 1], png: args.firstIndex(of: "--png").flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil })
 }
 if let i = args.firstIndex(of: "--bench-edit"), i + 1 < args.count { Bench.edit(args[i + 1]) }
+if let i = args.firstIndex(of: "--render"), i + 2 < args.count { renderMain(dir: args[i + 1], project: args[i + 2], file: i + 3 < args.count ? args[i + 3] : nil) }
 
 let app = NSApplication.shared
 let appDelegate = AppDelegate()
@@ -49,28 +50,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     let git = GitStatus()
     let search = SearchPanel()
     let settings = SettingsWindow()
+    let rootView = RootView()
+    let palettes = PaletteHost()
+    var headless = false // --render: no frame autosave
 
-    func applicationDidFinishLaunching(_ n: Notification) {
-        trace("didFinishLaunching")
-        NSApp.mainMenu = buildMenu()
-        trace("menu built")
+    /// Window, panels and wiring. No ordering front, no activation: --render uses it too.
+    func buildWindow() {
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1200, height: 800),
-                          styleMask: [.titled, .closable, .miniaturizable, .resizable],
+                          styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                           backing: .buffered, defer: false)
         window.title = "lide"
-        window.appearance = NSAppearance(named: .darkAqua) // match the dark editor theme
-        window.delegate = self
-        window.center()
-        window.setFrameAutosaveName("main")
-
-        let split = NSSplitView()
-        split.isVertical = true
-        split.dividerStyle = .thin
-        split.addArrangedSubview(tree.scroll)
-        split.addArrangedSubview(editor.view)
-        window.contentView = split
-        split.setPosition(260, ofDividerAt: 0)
-
+        window.titlebarAppearsTransparent = true // traffic lights sit on our title bar
+        window.titleVisibility = .hidden
+        window.delegate = self // appearance follows the system
+        if !headless { window.center(); window.setFrameAutosaveName("main") }
+        rootView.split.addArrangedSubview(tree.scroll)
+        rootView.split.addArrangedSubview(editor.view)
+        window.contentView = rootView
+        rootView.split.setPosition(260, ofDividerAt: 0)
         tree.onOpen = { [weak self] url in self?.editor.open(url) }
         tree.git = git
         settings.onChange = { [weak self] in self?.editor.applyFont(); self?.tree.refresh() }
@@ -81,7 +78,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
         editor.gitState = { [weak self] url in self?.git.state(url, isDir: false) }
         editor.onSaved = { [weak self] in self?.git.refresh() }
-        git.onChange = { [weak self] in self?.tree.refresh(); self?.editor.updateTabs(); self?.editor.reloadBases() }
+        git.onChange = { [weak self] in
+            self?.tree.refresh(); self?.editor.updateTabs(); self?.editor.reloadBases()
+            self?.rootView.titleBar.branch = self?.git.branch ?? ""
+        }
+    }
+
+    func applicationDidFinishLaunching(_ n: Notification) {
+        trace("didFinishLaunching")
+        NSApp.mainMenu = buildMenu()
+        trace("menu built")
+        buildWindow()
         trace("window built")
         window.makeKeyAndOrderFront(nil)
         NSApp.activate()
@@ -278,6 +285,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     func openRoot(_ url: URL) {
         tree.setRoot(url)
         window.title = url.lastPathComponent
+        rootView.titleBar.project = url.lastPathComponent
         UserDefaults.standard.set(url.path, forKey: "lastRoot")
         git.root = url
         search.root = url
@@ -307,7 +315,43 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
     }
 
-    @objc func goToFile(_ sender: Any?) { search.show(.files, over: window) }
+    @objc func goToFile(_ sender: Any?) { showFilePalette() }
+    @objc func commandPalette(_ sender: Any?) { showCommandPalette() }
+
+    /// Cmd-P: files of the open folder, ranked off main by FileIndex as you type.
+    func showFilePalette(query: String = "") {
+        guard let root = search.root else { return }
+        var paths: [String] = []
+        func apply(_ q: String) {
+            FileIndex.shared.search(root, q) { [weak self] top, _ in
+                guard let self, self.palettes.isOpen else { return }
+                paths = top
+                self.palettes.panel.items = FileIndex.rows(top, query: q)
+            }
+        }
+        palettes.show(in: rootView, placeholder: "Go to file…", items: [], filter: { _, items in items }, onQuery: apply) { [weak self] i in
+            guard let self, i < paths.count else { return }
+            self.editor.open(root.appendingPathComponent(paths[i]))
+        }
+        if !query.isEmpty { palettes.panel.reset(query: query) }
+        apply(query)
+        FileIndex.shared.refresh(root) { [weak self] in if self?.palettes.isOpen == true { apply(self?.palettes.panel.query ?? "") } }
+    }
+
+    /// Shift-Cmd-P: every menu action. Editor commands (find, definition, completion, tabs) are added by t6c: append to `extraCommands`.
+    var extraCommands: [(title: String, hint: String, run: () -> Void)] = []
+    func showCommandPalette() {
+        let cmds = (NSApp.mainMenu?.commands() ?? []).filter { c in
+            c.item.action != #selector(commandPalette(_:)) && NSApp.target(forAction: c.item.action!, to: c.item.target, from: c.item) != nil
+        }
+        let rows = cmds.map { ListRow(title: $0.title, hint: $0.hint) } + extraCommands.map { ListRow(title: $0.title, hint: $0.hint) }
+        palettes.show(in: rootView, placeholder: "Run a command…", items: rows) { [weak self] i in
+            guard let self else { return }
+            let t = self.palettes.panel.shown[i].title // shown is the filtered list, the closure gets its index
+            if let c = cmds.first(where: { $0.title == t }) { NSApp.sendAction(c.item.action!, to: c.item.target, from: c.item) }
+            else { self.extraCommands.first { $0.title == t }?.run() }
+        }
+    }
     @objc func findInFiles(_ sender: Any?) { search.show(.text, over: window) }
 
     @objc func setIconTheme(_ sender: NSMenuItem) {
@@ -391,7 +435,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             item("Open File…", #selector(openFile(_:)), "o"),
             item("Open Folder…", #selector(openFolder(_:)), "o", [.command, .option]),
             .separator(),
-            item("Go to File…", #selector(goToFile(_:)), "o", [.command, .shift]),
+            item("Go to File…", #selector(goToFile(_:)), "p"),
+            item("Command Palette…", #selector(commandPalette(_:)), "p", [.command, .shift]),
             item("Find in Files…", #selector(findInFiles(_:)), "f", [.command, .shift]),
             .separator(),
             item("Save", #selector(save(_:)), "s"),

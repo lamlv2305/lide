@@ -74,6 +74,7 @@ final class PalettePanel: StyledView, NSTextFieldDelegate {
     var filter: (String, [ListRow]) -> [ListRow] = fuzzyFilter
     var onPick: (Int) -> Void = { _ in }   // index into the filtered list
     var onCancel: () -> Void = {}
+    var onQuery: ((String) -> Void)?       // typed text changed; lets an owner rank off main and set items
     var placeholder = "Search…" { didSet { restyle() } }
     private(set) var shown: [ListRow] = []
     private let field = NSTextField()
@@ -118,7 +119,7 @@ final class PalettePanel: StyledView, NSTextFieldDelegate {
         super.layout()
         field.frame = NSRect(x: Style.s16, y: (Self.fieldH - 20) / 2, width: bounds.width - 2 * Style.s16, height: 20)
         scroll.frame = NSRect(x: 0, y: Self.fieldH + 1 + 4, width: bounds.width, height: max(bounds.height - Self.fieldH - 1 - 8, 0))
-        list.frame.size.width = bounds.width
+        list.frame.size.width = scroll.contentSize.width // legacy scrollers take width from the clip
     }
 
     override func draw(_ dirty: NSRect) {
@@ -127,7 +128,7 @@ final class PalettePanel: StyledView, NSTextFieldDelegate {
         if shown.isEmpty { Style.text("No results", x: Style.s16, midY: Self.fieldH + 1 + Style.rowH / 2 + 4, font: Style.ui, color: p.muted) }
     }
 
-    func controlTextDidChange(_ n: Notification) { refilter() }
+    func controlTextDidChange(_ n: Notification) { refilter(); onQuery?(field.stringValue) }
     func control(_ c: NSControl, textView: NSTextView, doCommandBy sel: Selector) -> Bool {
         switch sel {
         case #selector(NSResponder.moveUp(_:)): list.move(-1)

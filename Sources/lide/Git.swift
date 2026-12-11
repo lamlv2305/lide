@@ -3,14 +3,13 @@ import AppKit
 enum GitState: Character {
     case modified = "M", untracked = "U", added = "A", deleted = "D", renamed = "R", conflict = "!"
 
-    /// VS Code dark theme gitDecoration colors
+    /// Zed One Dark / One Light git colors
     var color: NSColor {
         switch self {
-        case .modified: Theme.hex(0xE2C08D)
-        case .untracked, .renamed: Theme.hex(0x73C991)
-        case .added: Theme.hex(0x81B88B)
-        case .deleted: Theme.hex(0xC74E39)
-        case .conflict: Theme.hex(0xE4676B)
+        case .modified: Style.dyn { $0.gitMod }
+        case .untracked, .renamed, .added: Style.dyn { $0.gitAdd }
+        case .deleted: Style.dyn { $0.gitDel }
+        case .conflict: Style.dyn { $0.error }
         }
     }
 
@@ -31,6 +30,7 @@ enum GitState: Character {
 final class GitStatus {
     var root: URL?
     var onChange: () -> Void = {}
+    private(set) var branch = "" // current branch (short sha when detached), empty outside a repo
     private var top: String? // repo root, real path
     private var files: [String: GitState] = [:]
     private var dirs: [String: GitState] = [:]
@@ -43,9 +43,11 @@ final class GitStatus {
         running = true
         DispatchQueue.global(qos: .utility).async {
             let result = GitStatus.load(root)
+            let branch = GitStatus.branch(root)
             DispatchQueue.main.async {
                 self.running = false
                 if self.root == root {
+                    self.branch = branch
                     self.top = result?.top
                     self.files = result?.files ?? [:]
                     self.ignored = result?.ignored ?? []
@@ -101,6 +103,12 @@ final class GitStatus {
         let data = out.fileHandleForReading.readDataToEndOfFile()
         p.waitUntilExit()
         return p.terminationStatus == 0 ? data : nil
+    }
+
+    private static func branch(_ root: URL) -> String {
+        let b = git(["rev-parse", "--abbrev-ref", "HEAD"], in: root).flatMap { String(data: $0, encoding: .utf8) }?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if b != "HEAD" { return b }
+        return git(["rev-parse", "--short", "HEAD"], in: root).flatMap { String(data: $0, encoding: .utf8) }?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
     }
 
     private static func load(_ root: URL) -> (top: String, files: [String: GitState], ignored: Set<String>)? {

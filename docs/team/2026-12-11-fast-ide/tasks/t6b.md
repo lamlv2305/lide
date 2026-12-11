@@ -15,10 +15,17 @@ Gate fixes:
 - Do NOT edit UI/FindBar.swift or UI/Popovers.swift (t6a owns them).
 
 ## Steps
-- [ ] 1. Theme -> Style mapping; window chrome; project panel look.
-- [ ] 2. Status bar placement at bottom (empty/default info until t6c).
-- [ ] 3. Cmd-P + Shift-Cmd-P palettes (centered near top, keyboard), Shift-Cmd-F search restyle.
-- [ ] 4. --render flag (Render.swift): shots main-dark.png, main-light.png, palette-dark.png. Iterate on looks with Read.
-- [ ] 5. Check; Notes.
+- [x] 1. Theme -> Style mapping; window chrome; project panel look.
+- [x] 2. Status bar placement at bottom (empty/default info until t6c).
+- [x] 3. Cmd-P + Shift-Cmd-P palettes (centered near top, keyboard), Shift-Cmd-F search restyle.
+- [x] 4. --render flag (Render.swift): shots main-dark.png, main-light.png, palette-dark.png. Iterate on looks with Read.
+- [x] 5. Check; Notes.
 
 ## Notes from coder
+- Theme (Highlight.swift): same member names, values are now Style.dyn dynamic colors (One Dark/One Light by appearance). Git state colors and tree ignored color too. Hard-coded .darkAqua removed.
+- Chrome (UI/Chrome.swift): RootView (TitleBar 38px | ChromeSplit [tree | editor] | StatusBar), StyledRowView + HoverOutline (Zed rows), PaletteHost (overlay + click-outside + restores focus before running the action), NSMenu.commands() for the command palette. Cmd-P = Go to File (was Cmd-Shift-O), Shift-Cmd-P = Command Palette; Cmd-F/G untouched. Shift-Cmd-F still opens SearchPanel (restyled, not rendered offscreen: only checked by build).
+- Cmd-P ranks with FileIndex.search off main (PalettePanel.onQuery added; filter is identity). Command palette lists every actionable menu item that has a target in the responder chain; for t6c: append to AppDelegate.extraCommands (title, hint, run).
+- GitStatus.branch added (title bar). StatusBar sits at the bottom with default info; feed it through rootView.status.info.
+- --render <dir> <project> [file]: writes main-dark/main-light/palette-light/palette-dark/commands-dark.png. Builds the real window, activation policy .prohibited, never ordered front. Swift files have no language pack, so shots use a Go sample (scratchpad/sample.go) to show colors. Render nudges the clip view once so the text clears the gutter and gets painted (an unshown window never scrolls); that is a render-only workaround.
+- Seen, not mine: after an appearance flip, one comment run stayed dark in the light shot (editor repaint on appearance change, t6a).
+- PNGs: /private/tmp/claude-501/s/862492551110/scratchpad/shots/{main-dark,main-light,palette-dark,palette-light,commands-dark}.png

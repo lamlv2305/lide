@@ -1,23 +1,24 @@
 import AppKit
 
-/// Colors from VS Code's "Andromeda Colorizer" theme (eliverlara.andromeda).
+/// Editor colors. Dynamic: they follow the system light/dark appearance through Style (Zed One Dark / One Light).
 enum Theme {
     static func hex(_ v: UInt32, _ a: CGFloat = 1) -> NSColor {
         NSColor(srgbRed: CGFloat(v >> 16 & 0xFF) / 255, green: CGFloat(v >> 8 & 0xFF) / 255, blue: CGFloat(v & 0xFF) / 255, alpha: a)
     }
-    static let background = hex(0x23262E)
-    static let text = hex(0xD5CED9)
-    static let selection = hex(0x264F78) // VS Code dark default; the theme sets none
-    static let keyword = hex(0xC74DED)
-    static let string = hex(0x96E072)
-    static let comment = hex(0xA0A1A7, 0.8)
-    static let number = hex(0xF39C12)
-    static let type = hex(0xFFE66D)
-    static let function = hex(0xFFE66D)
-    static let constant = hex(0xEE5D43)
-    static let variable = hex(0x00E8C6)
-    static let tag = hex(0xF92672)
-    static let heading = hex(0xFF00AA)
+    private static func syn(_ capture: String) -> NSColor { Style.dyn { $0.color(for: capture) } }
+    static let background = Style.dyn { $0.bg }
+    static let text = Style.dyn { $0.fg }
+    static let selection = Style.dyn { $0.selection }
+    static let keyword = syn("keyword")
+    static let string = syn("string")
+    static let comment = syn("comment")
+    static let number = syn("number")
+    static let type = syn("type")
+    static let function = syn("function")
+    static let constant = syn("constant")
+    static let variable = syn("variable")
+    static let tag = syn("tag")
+    static let heading = syn("keyword")
 
     /// Color for an LSP semantic token type. nil = leave the base color.
     static func token(_ t: String) -> NSColor? {
