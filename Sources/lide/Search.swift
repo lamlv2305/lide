@@ -1,0 +1,344 @@
+import AppKit
+
+/// One rg match, with the column and length already in UTF-16 (NSString) units.
+struct Hit: Equatable {
+    let path: String // relative to the root
+    let line: Int // 1-based
+    let col: Int
+    let len: Int
+    let text: String
+}
+
+/// Search is ripgrep (rg on PATH): it is fast and already skips .gitignore'd files.
+enum Ripgrep {
+    static var dirs: [String] = (ProcessInfo.processInfo.environment["PATH"] ?? "").split(separator: ":").map(String.init)
+        + ["/opt/homebrew/bin", "/usr/local/bin"]
+    static var exe: String? { dirs.lazy.map { $0 + "/rg" }.first(where: FileManager.default.isExecutableFile) }
+
+    /// The query is passed with -e so one starting with "-" is never read as a flag.
+    static func textArgs(_ query: String, root: String) -> [String] {
+        ["--json", "--no-config", "--no-require-git", "--fixed-strings", "--smart-case", "--max-filesize", "4M", "-e", query, "--", root]
+    }
+    static func fileArgs(root: String) -> [String] { ["--files", "--no-config", "--no-require-git", "--hidden", "-g", "!.git/", "--", root] }
+
+    /// One line of "rg --json" output; nil for anything but a text match.
+    static func parse(_ line: Data, root: String) -> Hit? {
+        guard let o = try? JSONSerialization.jsonObject(with: line) as? [String: Any], o["type"] as? String == "match",
+              let d = o["data"] as? [String: Any],
+              let path = (d["path"] as? [String: Any])?["text"] as? String, // binary names come as "bytes": skip
+              let text = (d["lines"] as? [String: Any])?["text"] as? String,
+              let n = d["line_number"] as? Int,
+              let m = (d["submatches"] as? [[String: Any]])?.first,
+              let start = m["start"] as? Int, let end = m["end"] as? Int
+        else { return nil }
+        let col = utf16(text, bytes: start)
+        let rel = path.hasPrefix(root + "/") ? String(path.dropFirst(root.count + 1)) : path
+        return Hit(path: rel, line: n, col: col, len: utf16(text, bytes: end) - col, text: text)
+    }
+
+    /// rg gives byte offsets; NSString wants UTF-16 offsets.
+    static func utf16(_ s: String, bytes: Int) -> Int {
+        String(decoding: s.utf8.prefix(bytes), as: UTF8.self).utf16.count
+    }
+
+    /// File name match: name contains query beats path contains query beats letters in order.
+    static func rank(_ files: [String], _ query: String, limit: Int = 200) -> [String] {
+        let q = query.lowercased()
+        if q.isEmpty { return Array(files.prefix(limit)) }
+        var scored: [(Int, String)] = []
+        for f in files {
+            let p = f.lowercased()
+            let name = p.split(separator: "/").last.map(String.init) ?? p
+            let s: Int
+            if name.hasPrefix(q) { s = 0 } else if name.contains(q) { s = 1000 } else if p.contains(q) { s = 2000 }
+            else if inOrder(q, p) { s = 3000 } else { continue }
+            scored.append((s + p.count, f))
+        }
+        return scored.sorted { $0.0 < $1.0 }.prefix(limit).map(\.1)
+    }
+
+    private static func inOrder(_ q: String, _ p: String) -> Bool {
+        var i = q.startIndex
+        for c in p where i < q.endIndex && c == q[i] { i = q.index(after: i) }
+        return i == q.endIndex
+    }
+}
+
+/// Runs rg and hands back whole output lines on main. cancel() kills it and drops late output.
+final class RgRun {
+    private var proc: Process?
+    private var gen = 0
+
+    func start(_ args: [String], onLines: @escaping ([Data]) -> Bool, onEnd: @escaping (String?) -> Void) {
+        cancel()
+        guard let exe = Ripgrep.exe else { onEnd("rg not found: brew install ripgrep"); return }
+        let p = Process(), out = Pipe(), g = gen
+        p.executableURL = URL(fileURLWithPath: exe)
+        p.arguments = args
+        p.standardOutput = out
+        p.standardError = FileHandle.nullDevice
+        p.standardInput = FileHandle.nullDevice // else rg may read stdin
+        var buf = Data()
+        out.fileHandleForReading.readabilityHandler = { [weak self] h in
+            let chunk = h.availableData
+            if chunk.isEmpty { // EOF
+                h.readabilityHandler = nil
+                DispatchQueue.main.async { if self?.gen == g { onEnd(nil) } }
+                return
+            }
+            buf.append(chunk)
+            guard let last = buf.lastIndex(of: 10) else { return } // keep a partial line for the next chunk
+            let lines = buf[..<last].split(separator: 10).map { Data($0) }
+            buf = Data(buf[(last + 1)...])
+            DispatchQueue.main.async {
+                guard let self, self.gen == g else { return }
+                if !onLines(lines) { self.cancel(); onEnd(nil) } // caller has enough
+            }
+        }
+        do { try p.run(); proc = p } catch { onEnd("can't run rg") }
+    }
+
+    func cancel() {
+        gen += 1
+        if let p = proc, p.isRunning { p.terminate() }
+        proc = nil
+    }
+}
+
+final class SearchWindow: NSPanel {
+    override var canBecomeKey: Bool { true }
+}
+
+/// Cmd+Shift+O (files by name) and Cmd+Shift+F (text in all files), one panel for both.
+final class SearchPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSTextFieldDelegate, NSWindowDelegate {
+    enum Mode { case files, text }
+    var root: URL?
+    var onPick: (URL, Hit?) -> Void = { _, _ in }
+    private(set) var mode = Mode.files
+    private(set) var files: [String] = []
+    private(set) var shown: [String] = []
+    private(set) var hits: [Hit] = []
+    enum Row: Equatable { case file(String, count: Int), hit(Int) }
+    private(set) var rows: [Row] = [] // text mode: a header per file, then its matches
+    let field = NSTextField()
+    private let status = NSTextField(labelWithString: "")
+    private let table = NSTableView()
+    private let rg = RgRun()
+    private var filesRoot: URL?
+    private var lastText = ""
+    private var pending: DispatchWorkItem?
+    private static let maxHits = 2000
+    private lazy var panel: SearchWindow = {
+        let w = SearchWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 380), styleMask: [.titled, .fullSizeContentView], backing: .buffered, defer: true)
+        w.titlebarAppearsTransparent = true
+        w.titleVisibility = .hidden
+        w.isMovableByWindowBackground = true
+        w.delegate = self
+        let v = w.contentView!
+        field.placeholderString = "Search"
+        field.font = .systemFont(ofSize: 15)
+        field.delegate = self
+        field.focusRingType = .none
+        status.textColor = .secondaryLabelColor
+        status.font = .systemFont(ofSize: 11)
+        let col = NSTableColumn(identifier: .init("c"))
+        table.addTableColumn(col)
+        table.headerView = nil
+        table.dataSource = self
+        table.delegate = self
+        table.rowHeight = 20
+        table.target = self
+        table.doubleAction = #selector(pickClicked)
+        let sc = NSScrollView()
+        sc.documentView = table
+        sc.hasVerticalScroller = true
+        sc.drawsBackground = false
+        table.backgroundColor = .clear
+        for x in [field, status, sc] as [NSView] { x.translatesAutoresizingMaskIntoConstraints = false; v.addSubview(x) }
+        NSLayoutConstraint.activate([
+            field.topAnchor.constraint(equalTo: v.topAnchor, constant: 30),
+            field.leadingAnchor.constraint(equalTo: v.leadingAnchor, constant: 12),
+            field.trailingAnchor.constraint(equalTo: v.trailingAnchor, constant: -12),
+            status.topAnchor.constraint(equalTo: field.bottomAnchor, constant: 4),
+            status.leadingAnchor.constraint(equalTo: field.leadingAnchor),
+            sc.topAnchor.constraint(equalTo: status.bottomAnchor, constant: 4),
+            sc.leadingAnchor.constraint(equalTo: v.leadingAnchor),
+            sc.trailingAnchor.constraint(equalTo: v.trailingAnchor),
+            sc.bottomAnchor.constraint(equalTo: v.bottomAnchor),
+        ])
+        return w
+    }()
+
+    func show(_ m: Mode, over parent: NSWindow) {
+        guard let root else { return }
+        mode = m
+        let p = panel
+        if p.parent == nil { parent.addChildWindow(p, ordered: .above) }
+        let f = parent.frame
+        p.setFrameOrigin(NSPoint(x: f.midX - p.frame.width / 2, y: f.maxY - p.frame.height - 60))
+        p.makeKeyAndOrderFront(nil)
+        field.placeholderString = m == .files ? "Go to file by name" : "Find in all files"
+        field.stringValue = m == .text ? lastText : ""
+        field.selectText(nil)
+        hits = []
+        rows = []
+        shown = []
+        if m == .files && filesRoot != root { loadFiles(root) } // ponytail: list cached until the folder changes; reopen picks new files after a refresh
+        queryChanged()
+    }
+
+    func close() {
+        rg.cancel()
+        guard let p = panel.parent else { panel.orderOut(nil); return }
+        p.removeChildWindow(panel)
+        panel.orderOut(nil)
+        p.makeKey()
+    }
+
+    func windowDidResignKey(_ n: Notification) { close() }
+
+    private func loadFiles(_ root: URL) {
+        files = []
+        filesRoot = root
+        status.stringValue = "listing files…"
+        rg.start(Ripgrep.fileArgs(root: root.path), onLines: { [weak self] lines in
+            guard let self else { return false }
+            self.files += lines.map { String(decoding: $0, as: UTF8.self) }.map { $0.hasPrefix(root.path + "/") ? String($0.dropFirst(root.path.count + 1)) : $0 }
+            return self.files.count < 200_000
+        }, onEnd: { [weak self] err in
+            guard let self else { return }
+            self.files.sort()
+            if let err { self.status.stringValue = err }
+            if self.mode == .files { self.queryChanged() }
+        })
+    }
+
+    func controlTextDidChange(_ n: Notification) { queryChanged() }
+
+    func queryChanged() {
+        let q = field.stringValue
+        switch mode {
+        case .files:
+            shown = Ripgrep.rank(files, q)
+            if status.stringValue != "listing files…" || !files.isEmpty { status.stringValue = "\(shown.count) of \(files.count) files" }
+            reload()
+        case .text:
+            lastText = q
+            pending?.cancel()
+            rg.cancel()
+            guard q.count >= 2, let root else { hits = []; rows = []; status.stringValue = "type 2 or more characters"; reload(); return }
+            let w = DispatchWorkItem { [weak self] in self?.runText(q, root) }
+            pending = w
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: w)
+        }
+    }
+
+    private func runText(_ q: String, _ root: URL) {
+        hits = []
+        rows = []
+        status.stringValue = "searching…"
+        reload()
+        rg.start(Ripgrep.textArgs(q, root: root.path), onLines: { [weak self] lines in
+            guard let self else { return false }
+            for h in lines.compactMap({ Ripgrep.parse($0, root: root.path) }) { self.add(h) }
+            self.reload()
+            return self.hits.count < SearchPanel.maxHits
+        }, onEnd: { [weak self] err in
+            guard let self else { return }
+            let more = self.hits.count >= SearchPanel.maxHits ? "+" : ""
+            let files = self.rows.filter { if case .file = $0 { true } else { false } }.count
+            self.status.stringValue = err ?? "\(self.hits.count)\(more) matches in \(files) files"
+            self.reload()
+        })
+    }
+
+    /// rg prints each file's matches together, so a new path starts a new group.
+    private func add(_ h: Hit) {
+        if let i = rows.lastIndex(where: { if case .file = $0 { true } else { false } }),
+           case let .file(p, n) = rows[i], p == h.path {
+            rows[i] = .file(p, count: n + 1)
+        } else {
+            rows.append(.file(h.path, count: 1))
+        }
+        hits.append(h)
+        rows.append(.hit(hits.count - 1))
+    }
+
+    private func reload() {
+        table.reloadData()
+        if table.numberOfRows > 0 && table.selectedRow < 0 {
+            table.selectRowIndexes([mode == .text && table.numberOfRows > 1 ? 1 : 0], byExtendingSelection: false) // first match, not its header
+        }
+    }
+
+    func numberOfRows(in t: NSTableView) -> Int { mode == .files ? shown.count : rows.count }
+
+    func tableView(_ t: NSTableView, viewFor col: NSTableColumn?, row: Int) -> NSView? {
+        let cell = t.makeView(withIdentifier: .init("r"), owner: nil) as? NSTextField ?? {
+            let f = NSTextField(labelWithString: "")
+            f.identifier = .init("r")
+            f.lineBreakMode = .byTruncatingTail
+            return f
+        }()
+        let s = NSMutableAttributedString()
+        let dim: [NSAttributedString.Key: Any] = [.foregroundColor: NSColor.secondaryLabelColor, .font: NSFont.systemFont(ofSize: 12)]
+        let main: [NSAttributedString.Key: Any] = [.foregroundColor: NSColor.labelColor, .font: NSFont.systemFont(ofSize: 13)]
+        if mode == .files {
+            let p = shown[row] as NSString
+            s.append(NSAttributedString(string: p.lastPathComponent + "  ", attributes: main))
+            s.append(NSAttributedString(string: p.deletingLastPathComponent, attributes: dim))
+        } else if case let .file(path, n) = rows[row] {
+            let p = path as NSString
+            s.append(NSAttributedString(string: p.lastPathComponent + "  ", attributes: [.foregroundColor: NSColor.labelColor, .font: NSFont.boldSystemFont(ofSize: 13)]))
+            s.append(NSAttributedString(string: p.deletingLastPathComponent + "  ", attributes: dim))
+            s.append(NSAttributedString(string: "\(n)", attributes: dim))
+        } else if case let .hit(i) = rows[row] {
+            let h = hits[i]
+            let ns = h.text as NSString
+            let lead = ns.length - (h.text.drop { $0 == " " || $0 == "\t" } as Substring).utf16.count
+            let code = ns.substring(from: lead).trimmingCharacters(in: .newlines)
+            let shownCode = String(code.prefix(200))
+            s.append(NSAttributedString(string: "      \(h.line)  ", attributes: dim))
+            let start = s.length
+            s.append(NSAttributedString(string: shownCode, attributes: [.foregroundColor: NSColor.labelColor, .font: Prefs.font]))
+            let m = NSRange(location: start + h.col - lead, length: h.len)
+            if m.location >= start && NSMaxRange(m) <= s.length {
+                s.addAttributes([.backgroundColor: Theme.hex(0x613214), .foregroundColor: Theme.hex(0xFFE66D)], range: m) // the match
+            }
+        }
+        cell.attributedStringValue = s
+        return cell
+    }
+
+    // arrows move, Enter opens, Esc closes, while typing in the field
+    func control(_ c: NSControl, textView: NSTextView, doCommandBy sel: Selector) -> Bool {
+        let n = table.numberOfRows
+        switch sel {
+        case #selector(NSResponder.moveDown(_:)), #selector(NSResponder.moveUp(_:)):
+            guard n > 0 else { return true }
+            let r = max(0, min(n - 1, table.selectedRow + (sel == #selector(NSResponder.moveDown(_:)) ? 1 : -1)))
+            table.selectRowIndexes([r], byExtendingSelection: false)
+            table.scrollRowToVisible(r)
+        case #selector(NSResponder.insertNewline(_:)): pick(table.selectedRow)
+        case #selector(NSResponder.cancelOperation(_:)): close()
+        default: return false
+        }
+        return true
+    }
+
+    @objc private func pickClicked() { pick(table.clickedRow) }
+
+    func pick(_ row: Int) {
+        guard let root, row >= 0, row < table.numberOfRows else { return }
+        var hit: Hit?
+        if mode == .text {
+            switch rows[row] {
+            case let .hit(i): hit = hits[i]
+            case let .file(p, _): hit = hits.first { $0.path == p } // header: its first match
+            }
+        }
+        let url = root.appendingPathComponent(hit?.path ?? shown[row])
+        close()
+        onPick(url, hit)
+    }
+}

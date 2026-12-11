@@ -1,0 +1,159 @@
+import AppKit
+
+/// Lines that differ from git's staged copy, as current line numbers (0-based).
+struct LineMarks: Equatable {
+    var added = IndexSet()
+    var modified = IndexSet()
+    var deleted = IndexSet() // lines were removed just above this line
+
+    /// Old lines r were replaced by n new lines: drop their marks and move the ones below.
+    mutating func edit(lines r: Range<Int>, becomes n: Int) {
+        for kp in [\LineMarks.added, \.modified, \.deleted] as [WritableKeyPath<LineMarks, IndexSet>] {
+            self[keyPath: kp].remove(integersIn: r)
+            self[keyPath: kp].shift(startingAt: r.upperBound, by: n - r.count)
+        }
+    }
+}
+
+/// Line numbers plus VS Code style change bars, drawn left of the editor.
+final class Gutter: NSRulerView {
+    weak var doc: Doc?
+    static let numberColor = Theme.hex(0x858585), currentColor = Theme.hex(0xC6C6C6)
+    static let addedColor = Theme.hex(0x487E02), modifiedColor = Theme.hex(0x1B81A8), deletedColor = Theme.hex(0xF14C4C)
+
+    init(doc: Doc) {
+        self.doc = doc
+        super.init(scrollView: doc.scroll, orientation: .verticalRuler)
+        clientView = doc.textView
+        ruleThickness = 40
+    }
+
+    required init(coder: NSCoder) { fatalError() }
+
+    override var isFlipped: Bool { true }
+
+    private var numberFont: NSFont { .monospacedDigitSystemFont(ofSize: (Prefs.font.pointSize * 0.92).rounded(), weight: .regular) }
+
+    /// Wide enough for the biggest line number.
+    func updateThickness() {
+        guard let d = doc else { return }
+        let digits = max(3, String(d.starts.count).count)
+        let w = ("8" as NSString).size(withAttributes: [.font: numberFont]).width
+        let t = (CGFloat(digits) * w + 24).rounded()
+        if t != ruleThickness, let sv = scrollView {
+            let clip = sv.contentView, delta = t - ruleThickness
+            ruleThickness = t
+            sv.tile()
+            // keep the same text under the eye when the gutter grows or shrinks
+            clip.scroll(to: NSPoint(x: clip.bounds.origin.x - delta, y: clip.bounds.origin.y))
+            sv.reflectScrolledClipView(clip)
+        }
+        d.fitWidth()
+    }
+
+    override func drawHashMarksAndLabels(in rect: NSRect) {
+        Theme.background.setFill()
+        bounds.fill()
+        guard let d = doc, let lm = d.textView.layoutManager, let tc = d.textView.textContainer else { return }
+        let tv = d.textView
+        let ns = tv.string as NSString
+        let starts = d.starts
+        var visible = tv.visibleRect
+        visible.origin.y -= tv.textContainerOrigin.y
+        let chars = lm.characterRange(forGlyphRange: lm.glyphRange(forBoundingRect: visible, in: tc), actualGlyphRange: nil)
+        let origin = convert(NSPoint.zero, from: tv).y + tv.textContainerOrigin.y
+        let current = Doc.lineIndex(starts, tv.selectedRange().location)
+        let font = numberFont
+        var line = Doc.lineIndex(starts, chars.location)
+        while line < starts.count && starts[line] <= NSMaxRange(chars) {
+            let r: NSRect
+            if starts[line] >= ns.length {
+                r = lm.extraLineFragmentRect // empty last line
+                if r.height == 0 { break }
+            } else {
+                r = lm.lineFragmentRect(forGlyphAt: lm.glyphIndexForCharacter(at: starts[line]), effectiveRange: nil)
+            }
+            let y = r.minY + origin
+            let label = NSAttributedString(string: String(line + 1), attributes: [
+                .font: font, .foregroundColor: line == current ? Gutter.currentColor : Gutter.numberColor,
+            ])
+            let s = label.size()
+            label.draw(at: NSPoint(x: ruleThickness - 14 - s.width, y: y + (r.height - s.height) / 2))
+            let bar = NSRect(x: ruleThickness - 6, y: y, width: 3, height: r.height)
+            if d.marks.added.contains(line) { Gutter.addedColor.setFill(); bar.fill() }
+            if d.marks.modified.contains(line) { Gutter.modifiedColor.setFill(); bar.fill() }
+            if d.marks.deleted.contains(line) {
+                Gutter.deletedColor.setFill()
+                let t = NSBezierPath()
+                t.move(to: NSPoint(x: ruleThickness - 7, y: y - 4))
+                t.line(to: NSPoint(x: ruleThickness - 1, y: y))
+                t.line(to: NSPoint(x: ruleThickness - 7, y: y + 4))
+                t.fill()
+            }
+            line += 1
+        }
+    }
+}
+
+/// "\r\n" is one Character in Swift, so match it too (CRLF files).
+func hashLines(_ s: String) -> [Int] {
+    s.split(omittingEmptySubsequences: false, whereSeparator: { $0 == "\n" || $0 == "\r\n" }).map { $0.hashValue }
+}
+
+/// Compare git's copy (a) with the editor text (b), both as line hashes.
+func lineDiff(_ a: [Int], _ b: [Int]) -> LineMarks {
+    var p = 0
+    while p < a.count && p < b.count && a[p] == b[p] { p += 1 }
+    var s = 0
+    while s < a.count - p && s < b.count - p && a[a.count - 1 - s] == b[b.count - 1 - s] { s += 1 }
+    let A = Array(a[p..<(a.count - s)]), B = Array(b[p..<(b.count - s)])
+    var marks = LineMarks()
+    guard !A.isEmpty || !B.isEmpty else { return marks }
+    // ponytail: too many changes to diff cheaply -> mark the whole changed block as modified
+    let matches = myersMatches(A, B, maxD: 1000) ?? []
+    var ai = 0, bi = 0
+    for (ma, mb) in matches + [(A.count, B.count)] {
+        let del = ma - ai, ins = mb - bi
+        if ins > 0 && del > 0 { marks.modified.insert(integersIn: (p + bi)..<(p + mb)) }
+        else if ins > 0 { marks.added.insert(integersIn: (p + bi)..<(p + mb)) }
+        else if del > 0 { marks.deleted.insert(min(p + bi, b.count - 1)) } // lines cut from the end mark the last line
+        ai = ma + 1
+        bi = mb + 1
+    }
+    return marks
+}
+
+/// Myers diff: the matching (aIndex, bIndex) pairs, or nil if more than maxD edits.
+func myersMatches(_ a: [Int], _ b: [Int], maxD: Int) -> [(Int, Int)]? {
+    let n = a.count, m = b.count
+    if n == 0 || m == 0 { return [] }
+    let dMax = min(n + m, maxD), off = dMax + 1
+    var v = [Int](repeating: 0, count: 2 * dMax + 3)
+    var trace: [[Int]] = []
+    for d in 0...dMax {
+        trace.append(v)
+        var k = -d
+        while k <= d {
+            var x = (k == -d || (k != d && v[off + k - 1] < v[off + k + 1])) ? v[off + k + 1] : v[off + k - 1] + 1
+            var y = x - k
+            while x < n && y < m && a[x] == b[y] { x += 1; y += 1 }
+            v[off + k] = x
+            if x >= n && y >= m {
+                var out: [(Int, Int)] = []
+                var cx = n, cy = m
+                for dd in stride(from: d, to: 0, by: -1) {
+                    let vv = trace[dd], kk = cx - cy
+                    let pk = (kk == -dd || (kk != dd && vv[off + kk - 1] < vv[off + kk + 1])) ? kk + 1 : kk - 1
+                    let px = vv[off + pk], py = px - pk
+                    while cx > px && cy > py { out.append((cx - 1, cy - 1)); cx -= 1; cy -= 1 }
+                    cx = px
+                    cy = py
+                }
+                while cx > 0 && cy > 0 { out.append((cx - 1, cy - 1)); cx -= 1; cy -= 1 }
+                return out.reversed()
+            }
+            k += 2
+        }
+    }
+    return nil
+}

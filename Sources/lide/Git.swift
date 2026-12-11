@@ -1,0 +1,156 @@
+import AppKit
+
+enum GitState: Character {
+    case modified = "M", untracked = "U", added = "A", deleted = "D", renamed = "R", conflict = "!"
+
+    /// VS Code dark theme gitDecoration colors
+    var color: NSColor {
+        switch self {
+        case .modified: Theme.hex(0xE2C08D)
+        case .untracked, .renamed: Theme.hex(0x73C991)
+        case .added: Theme.hex(0x81B88B)
+        case .deleted: Theme.hex(0xC74E39)
+        case .conflict: Theme.hex(0xE4676B)
+        }
+    }
+
+    /// Which state a folder shows when its files differ.
+    var rank: Int {
+        switch self {
+        case .untracked: 1
+        case .added, .renamed: 2
+        case .modified: 3
+        case .deleted: 4
+        case .conflict: 5
+        }
+    }
+}
+
+/// git status for the open folder. Runs in the background, after the window is up, and again on save
+/// and when lide comes back to the front.
+final class GitStatus {
+    var root: URL?
+    var onChange: () -> Void = {}
+    private var top: String? // repo root, real path
+    private var files: [String: GitState] = [:]
+    private var dirs: [String: GitState] = [:]
+    private var ignored: Set<String> = [] // .gitignore'd paths, folders without the trailing "/"
+    private var running = false, again = false
+
+    func refresh() {
+        guard let root else { return }
+        if running { again = true; return }
+        running = true
+        DispatchQueue.global(qos: .utility).async {
+            let result = GitStatus.load(root)
+            DispatchQueue.main.async {
+                self.running = false
+                if self.root == root {
+                    self.top = result?.top
+                    self.files = result?.files ?? [:]
+                    self.ignored = result?.ignored ?? []
+                    self.dirs = GitStatus.folders(self.files)
+                    self.onChange()
+                }
+                if self.again { self.again = false; self.refresh() }
+            }
+        }
+    }
+
+    func state(_ url: URL, isDir: Bool) -> GitState? {
+        guard let top else { return nil }
+        let p = url.resolvingSymlinksInPath().path
+        guard p.hasPrefix(top + "/") else { return nil }
+        let rel = String(p.dropFirst(top.count + 1))
+        return isDir ? dirs[rel] : files[rel]
+    }
+
+    /// Shown dimmed in the tree, like VS Code. Inside an ignored folder counts too.
+    func isIgnored(_ url: URL) -> Bool {
+        guard let top, !ignored.isEmpty else { return false }
+        let p = url.resolvingSymlinksInPath().path
+        guard p.hasPrefix(top + "/") else { return false }
+        var rel = Substring(p.dropFirst(top.count + 1))
+        while true {
+            if ignored.contains(String(rel)) { return true }
+            guard let slash = rel.lastIndex(of: "/") else { return false }
+            rel = rel[..<slash]
+        }
+    }
+
+    /// The file as staged in git (what VS Code diffs against), or nil if untracked or not in a repo.
+    static func stagedText(_ url: URL) -> String? {
+        git(["show", ":./" + url.lastPathComponent], in: url.deletingLastPathComponent()).flatMap { String(data: $0, encoding: .utf8) }
+    }
+
+    // MARK: running git
+
+    private static func git(_ args: [String], in dir: URL) -> Data? {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/usr/bin/git") // ponytail: Xcode's git; read PATH if that ever matters
+        // A repo's own .git/config can make status run a program (core.fsmonitor). Never allow it.
+        p.arguments = ["-c", "core.fsmonitor=false", "-C", dir.path] + args
+        var env = ProcessInfo.processInfo.environment
+        env["GIT_OPTIONAL_LOCKS"] = "0" // don't take index.lock while the user may be running git
+        p.environment = env
+        let out = Pipe()
+        p.standardOutput = out
+        p.standardError = FileHandle.nullDevice
+        p.standardInput = FileHandle.nullDevice
+        guard (try? p.run()) != nil else { return nil }
+        let data = out.fileHandleForReading.readDataToEndOfFile()
+        p.waitUntilExit()
+        return p.terminationStatus == 0 ? data : nil
+    }
+
+    private static func load(_ root: URL) -> (top: String, files: [String: GitState], ignored: Set<String>)? {
+        guard let t = git(["rev-parse", "--show-toplevel"], in: root),
+              let top = String(data: t, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
+              let status = git(["status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignored=matching"], in: root)
+        else { return nil } // not a repo, or no git
+        let p = parse(status)
+        return (URL(fileURLWithPath: top).resolvingSymlinksInPath().path, p.files, p.ignored)
+    }
+
+    /// Parse "git status --porcelain=v1 -z": "XY path\0", renames add "\0oldpath".
+    static func parse(_ data: Data) -> (files: [String: GitState], ignored: Set<String>) {
+        var out: [String: GitState] = [:]
+        var ignored: Set<String> = []
+        let parts = data.split(separator: 0, omittingEmptySubsequences: false)
+        var i = 0
+        while i < parts.count {
+            let e = parts[i]
+            i += 1
+            guard e.count > 3 else { continue }
+            let x = Character(UnicodeScalar(e[e.startIndex])), y = Character(UnicodeScalar(e[e.startIndex + 1]))
+            if x == "R" || x == "C" { i += 1 } // skip the old path
+            let path = String(decoding: e.dropFirst(3), as: UTF8.self)
+            if x == "!" { ignored.insert(path.hasSuffix("/") ? String(path.dropLast()) : path); continue }
+            out[path] = state(x, y)
+        }
+        return (out, ignored)
+    }
+
+    private static func state(_ x: Character, _ y: Character) -> GitState {
+        if x == "?" { return .untracked }
+        if x == "U" || y == "U" || (x == "A" && y == "A") || (x == "D" && y == "D") { return .conflict }
+        if x == "A" { return .added }
+        if x == "R" || x == "C" { return .renamed }
+        if x == "D" || y == "D" { return .deleted }
+        return .modified
+    }
+
+    /// Each folder takes the strongest state of anything inside it.
+    static func folders(_ files: [String: GitState]) -> [String: GitState] {
+        var dirs: [String: GitState] = [:]
+        for (path, st) in files {
+            var parts = path.split(separator: "/").dropLast()
+            while !parts.isEmpty {
+                let d = parts.joined(separator: "/")
+                if (dirs[d]?.rank ?? 0) < st.rank { dirs[d] = st }
+                parts = parts.dropLast()
+            }
+        }
+        return dirs
+    }
+}

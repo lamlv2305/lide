@@ -1,0 +1,392 @@
+import AppKit
+
+signal(SIGPIPE, SIG_IGN) // a dead language server must not kill the editor
+
+let args = CommandLine.arguments
+let tracing = args.contains("--trace")
+let traceStart = processStartTime()
+/// lide --trace: print ms since process start for each step.
+func trace(_ label: String, since: Date? = nil) {
+    guard tracing else { return }
+    let ms = since.map { Date().timeIntervalSince($0) * 1000 } ?? Date().timeIntervalSince(traceStart) * 1000
+    FileHandle.standardError.write(String(format: "trace %8.1f ms  %@\n", ms, label).data(using: .utf8)!)
+}
+
+if args.contains("--selftest") { selfTest(); exit(0) }
+if let i = args.firstIndex(of: "--lsp-check"), i + 1 < args.count { lspCheck(args[i + 1]) }
+
+let app = NSApplication.shared
+let appDelegate = AppDelegate()
+app.delegate = appDelegate
+app.setActivationPolicy(.regular)
+app.run()
+
+func processStartTime() -> Date {
+    var info = kinfo_proc()
+    var size = MemoryLayout<kinfo_proc>.stride
+    var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, getpid()]
+    sysctl(&mib, 4, &info, &size, nil, 0)
+    let tv = info.kp_proc.p_un.__p_starttime
+    return Date(timeIntervalSince1970: Double(tv.tv_sec) + Double(tv.tv_usec) / 1e6)
+}
+
+func alert(_ text: String) {
+    let a = NSAlert()
+    a.messageText = text
+    a.runModal()
+}
+
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuItemValidation {
+    var window: NSWindow!
+    let tree = FileTree()
+    let editor = EditorArea()
+    let git = GitStatus()
+    let search = SearchPanel()
+
+    func applicationDidFinishLaunching(_ n: Notification) {
+        trace("didFinishLaunching")
+        NSApp.mainMenu = buildMenu()
+        trace("menu built")
+        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1200, height: 800),
+                          styleMask: [.titled, .closable, .miniaturizable, .resizable],
+                          backing: .buffered, defer: false)
+        window.title = "lide"
+        window.appearance = NSAppearance(named: .darkAqua) // match the dark editor theme
+        window.delegate = self
+        window.center()
+        window.setFrameAutosaveName("main")
+
+        let split = NSSplitView()
+        split.isVertical = true
+        split.dividerStyle = .thin
+        split.addArrangedSubview(tree.scroll)
+        split.addArrangedSubview(editor.view)
+        window.contentView = split
+        split.setPosition(260, ofDividerAt: 0)
+
+        tree.onOpen = { [weak self] url in self?.editor.open(url) }
+        tree.git = git
+        search.onPick = { [weak self] url, hit in
+            guard let self else { return }
+            self.editor.open(url)
+            if let hit { self.editor.select(line: hit.line, col: hit.col, len: hit.len) }
+        }
+        editor.gitState = { [weak self] url in self?.git.state(url, isDir: false) }
+        editor.onSaved = { [weak self] in self?.git.refresh() }
+        git.onChange = { [weak self] in self?.tree.refresh(); self?.editor.updateTabs(); self?.editor.reloadBases() }
+        trace("window built")
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate()
+        trace("window ordered front")
+
+        DispatchQueue.main.async {
+            let ms = Int(Date().timeIntervalSince(processStartTime()) * 1000)
+            FileHandle.standardError.write("lide: first window after \(ms) ms\n".data(using: .utf8)!)
+        }
+        // lide [folder | file]; no arg: reopen last folder, else ask
+        var isDir: ObjCBool = false
+        if let p = args.dropFirst().first(where: { !$0.hasPrefix("-") }),
+           FileManager.default.fileExists(atPath: p, isDirectory: &isDir) {
+            let url = URL(fileURLWithPath: p).standardizedFileURL
+            if isDir.boolValue { openRoot(url) } else { openRoot(url.deletingLastPathComponent()); trace("tree root set"); editor.open(url); trace("file opened") }
+        } else if let last = UserDefaults.standard.string(forKey: "lastRoot"),
+                  FileManager.default.fileExists(atPath: last) {
+            openRoot(URL(fileURLWithPath: last))
+        } else {
+            DispatchQueue.main.async { self.openFolder(nil) }
+        }
+        trace("file visible")
+        DispatchQueue.main.async { LSPHub.shared.resolvePath(); self.git.refresh() } // after the window and file are up
+        if args.contains("--search-check") { Timer.scheduledTimer(withTimeInterval: 0, repeats: false) { _ in self.searchCheck() } }
+        if args.contains("--edit-check") { Timer.scheduledTimer(withTimeInterval: 0, repeats: false) { _ in self.editCheck() } } // a timer, so spins can still drain the main queue
+    }
+
+    /// lide <repo>/main.go --search-check: both search panels through the real app. Writes window ids to /tmp/lide-search-check for screenshots.
+    func searchCheck() {
+        func spin(_ s: Double) { RunLoop.main.run(until: Date() + s) }
+        func check(_ ok: Bool, _ what: String) { if !ok { print("FAIL: \(what)"); exit(1) } }
+        func selected() -> String { editor.current.map { ($0.textView.string as NSString).substring(with: $0.textView.selectedRange()) } ?? "" }
+        search.show(.files, over: window)
+        search.field.stringValue = "notes"
+        search.queryChanged()
+        for _ in 0..<50 where search.shown.first != "docs/notes.md" { spin(0.1) }
+        check(search.shown.first == "docs/notes.md", "file search ranks docs/notes.md first, got \(search.shown.prefix(3))")
+        check(!search.files.contains { $0.hasPrefix("build/") }, "ignored files not listed")
+        search.pick(0)
+        check(editor.current?.url.lastPathComponent == "notes.md", "picked file opens")
+        for (q, file) in [("--verbose", "notes.md"), ("target", "notes.md")] {
+            search.show(.text, over: window)
+            search.field.stringValue = q
+            search.queryChanged()
+            for _ in 0..<50 where search.hits.isEmpty { spin(0.1) }
+            check(!search.hits.isEmpty, "text search finds \(q)")
+            check(search.rows.first == .file("docs/notes.md", count: 1) && search.rows.count == 2, "grouped by file: \(search.rows)")
+            search.pick(0) // the header opens its first match
+            check(editor.current?.url.lastPathComponent == file && selected() == q, "jump selects \(q), got '\(selected())'")
+        }
+        search.show(.text, over: window)
+        search.field.stringValue = "SECRET_IN_IGNORED"
+        search.queryChanged()
+        spin(1)
+        check(search.hits.isEmpty, "ignored files not searched")
+        search.field.stringValue = "func"
+        search.queryChanged()
+        spin(1)
+        try? "\(window.windowNumber) \(window.childWindows?.first?.windowNumber ?? 0)".write(toFile: "/tmp/lide-search-check", atomically: true, encoding: .utf8)
+        spin(2.5)
+        print("search-check ok")
+        exit(0)
+    }
+
+    /// lide --edit-check <file>: type, undo, save through the real app, then exit. Use a scratch copy.
+    func editCheck() {
+        func spin(_ s: Double) { RunLoop.main.run(until: Date() + s) }
+        func check(_ ok: Bool, _ what: String) { if !ok { print("FAIL: \(what)"); exit(1) } }
+        guard let d = editor.current else { check(false, "no open doc"); return }
+        let clip = d.scroll.contentView
+        check(clip.bounds.origin.x == -clip.contentInsets.left, "text not hidden under the gutter (clip x \(clip.bounds.origin.x), inset \(clip.contentInsets.left))")
+        for _ in 0..<100 where d.tokens.isEmpty { spin(0.1) } // let gopls answer
+        check(!d.tokens.isEmpty, "LSP tokens after open")
+        func checkEdge(_ when: String) {
+            // column 0 visible right of the gutter (AppKit's scroll-to-caret may hide the left padding, not text)
+            let col0 = d.textView.textContainerOrigin.x + (d.textView.textContainer?.lineFragmentPadding ?? 0)
+            check(clip.bounds.origin.x + clip.contentInsets.left <= col0, "text not under gutter \(when) (clip x \(clip.bounds.origin.x), inset \(clip.contentInsets.left))")
+        }
+        for _ in 0..<20 where d.base == nil { spin(0.1) } // git copy, if the file is in a repo
+        let inGit = d.base != nil
+        let marksAtOpen = d.marks
+        let original = d.textView.string
+        d.textView.insertText("// hi\n", replacementRange: NSRange(location: 0, length: 0))
+        for _ in 0..<100 where d.tokensVersion != d.version { spin(0.1) }
+        let len = (d.textView.string as NSString).length
+        check(d.dirty, "dirty after typing")
+        check(d.tokensVersion == d.version && !d.tokens.isEmpty, "fresh LSP tokens after edit")
+        check(d.tokens.allSatisfy { NSMaxRange($0.0) <= len }, "tokens in range")
+        if inGit {
+            for _ in 0..<20 where !d.marks.added.contains(0) { spin(0.1) }
+            check(d.marks.added.contains(0), "green bar on typed line, got \(d.marks)")
+        }
+        // to the window, where the menu's undo: lands; a test-launched app has no key window for a nil target
+        let sent = NSApp.sendAction(Selector(("undo:")), to: d.textView.window, from: nil)
+        check(sent, "undo: handled")
+        check(d.textView.string == original, "undo")
+        if inGit { // typing Enter like a person: bars should follow within a frame or two
+            var ms: [Int] = []
+            for _ in 0..<20 {
+                d.barsLatency = -1
+                d.textView.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+                for _ in 0..<500 where d.barsLatency < 0 { spin(0.001) }
+                ms.append(Int(d.barsLatency * 1000))
+                spin(0.08)
+            }
+            print("enter -> bars ms:", ms.sorted(), "max", ms.max()!)
+            check(ms.max()! < 50, "bars follow typing within 50 ms")
+            for _ in 0..<20 { NSApp.sendAction(Selector(("undo:")), to: d.textView.window, from: nil) }
+            spin(0.3)
+            check(d.textView.string == original, "undo enters")
+        }
+        if inGit {
+            for _ in 0..<20 where d.marks != marksAtOpen { spin(0.1) }
+            check(d.marks == marksAtOpen, "bars back after undo")
+        }
+        d.textView.insertText("// saved\n", replacementRange: NSRange(location: 0, length: 0))
+        NSApp.sendAction(#selector(save(_:)), to: nil, from: nil)
+        check((try? String(contentsOf: d.url, encoding: .utf8)) == d.textView.string, "saved bytes match")
+        check(!d.dirty, "clean after save")
+        let mode = (try? FileManager.default.attributesOfItem(atPath: d.url.path))?[.posixPermissions] as? Int
+        check(mode == 0o755, "file mode kept, got \(String(mode ?? -1, radix: 8))")
+        let fontAt0 = { (d.textView.textStorage!.attribute(.font, at: 0, effectiveRange: nil) as? NSFont)?.pointSize }
+        NSApp.sendAction(#selector(biggerFont(_:)), to: nil, from: nil)
+        check(Prefs.font.pointSize == Prefs.defaultFont.pointSize + 1 && fontAt0() == Prefs.font.pointSize, "bigger font applied")
+        checkEdge("after bigger font")
+        NSApp.sendAction(#selector(resetFont(_:)), to: nil, from: nil)
+        check(Prefs.font == Prefs.defaultFont && fontAt0() == Prefs.defaultFont.pointSize, "reset font")
+        check(UserDefaults.standard.string(forKey: "fontName") == Prefs.defaultFont.fontName, "font saved")
+        checkEdge("after font reset")
+        // more digits in the line count -> wider gutter
+        let digitsBefore = d.gutter?.ruleThickness ?? 0
+        let lines = d.starts.count, digits = max(3, String(lines).count)
+        let toNextDigit = Int(pow(10, Double(digits))) - lines + 1
+        d.textView.insertText(String(repeating: "\n", count: toNextDigit), replacementRange: NSRange(location: 0, length: 0))
+        spin(0.4)
+        check((d.gutter?.ruleThickness ?? 0) > digitsBefore, "gutter grows with line count")
+        checkEdge("after gutter grew")
+        NSApp.sendAction(Selector(("undo:")), to: d.textView.window, from: nil)
+        spin(0.4)
+        checkEdge("after gutter shrank")
+        let lm = d.textView.layoutManager!
+        let lineRect = lm.lineFragmentRect(forGlyphAt: 0, effectiveRange: nil)
+        check(lineRect.height == (Prefs.font.pointSize * 1.5).rounded(), "line height 1.5x, got \(lineRect.height)")
+        // scroll to the end: regex colors and LSP tokens must follow the viewport
+        let ns = { d.textView.string as NSString }
+        d.textView.scrollRangeToVisible(NSRange(location: ns().length, length: 0))
+        for _ in 0..<100 where d.lsp != nil && !d.tokenRange.contains(ns().length - 2) { spin(0.1) }
+        spin(0.3)
+        let lastFunc = ns().range(of: "func", options: .backwards)
+        if lastFunc.location != NSNotFound {
+            let c = d.textView.textStorage!.attribute(.foregroundColor, at: lastFunc.location, effectiveRange: nil) as? NSColor
+            check(c == Theme.keyword, "keyword colored after scrolling to the end")
+        }
+        if d.lsp != nil { check(d.tokenRange.contains(ns().length - 2), "LSP tokens cover the end after scrolling") }
+        // no wrap: the first line (long, with tabs, in the wide test file) is one visual line
+        let firstLine = (d.textView.string as NSString).lineRange(for: NSRange(location: 0, length: 0))
+        let glyphs = lm.glyphRange(forCharacterRange: firstLine, actualCharacterRange: nil)
+        var fragments = 0
+        lm.enumerateLineFragments(forGlyphRange: glyphs) { _, _, _, _, _ in fragments += 1 }
+        check(fragments == 1, "first line not wrapped, got \(fragments) line fragments")
+        check(d.textView.textLayoutManager == nil && lm.allowsNonContiguousLayout, "TextKit 1, non-contiguous")
+        print("edit-check ok")
+        exit(0)
+    }
+
+    func openRoot(_ url: URL) {
+        tree.setRoot(url)
+        window.title = url.lastPathComponent
+        UserDefaults.standard.set(url.path, forKey: "lastRoot")
+        git.root = url
+        search.root = url
+        if NSApp.isRunning { git.refresh() } // at launch this waits until the window is up
+        LSPHub.shared.reset(root: url)
+        editor.docs.forEach { LSPHub.shared.attach($0) }
+    }
+
+    @objc func openFolder(_ sender: Any?) {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.beginSheetModal(for: window) { r in
+            if r == .OK, let url = panel.url { self.openRoot(url) }
+        }
+    }
+
+    @objc func openFile(_ sender: Any?) {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = true
+        panel.beginSheetModal(for: window) { r in
+            guard r == .OK else { return }
+            if self.tree.root == nil, let first = panel.urls.first { self.openRoot(first.deletingLastPathComponent()) }
+            panel.urls.forEach { self.editor.open($0) }
+        }
+    }
+
+    @objc func goToFile(_ sender: Any?) { search.show(.files, over: window) }
+    @objc func findInFiles(_ sender: Any?) { search.show(.text, over: window) }
+
+    @objc func setIconTheme(_ sender: NSMenuItem) {
+        guard let t = (sender.representedObject as? String).flatMap(IconTheme.init) else { return }
+        Icons.theme = t
+        tree.refresh()
+    }
+
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if item.action == #selector(setIconTheme(_:)) {
+            item.state = (item.representedObject as? String) == Icons.theme.rawValue ? .on : .off
+        }
+        return true
+    }
+
+    func applicationDidBecomeActive(_ n: Notification) { git.refresh() }
+
+    @objc func save(_ sender: Any?) { editor.saveCurrent() }
+    @objc func closeTab(_ sender: Any?) { editor.closeCurrent() }
+    @objc func nextTab(_ sender: Any?) { editor.cycle(1) }
+
+    // MARK: font
+
+    @objc func showFonts(_ sender: Any?) {
+        let fm = NSFontManager.shared
+        fm.target = self
+        fm.setSelectedFont(Prefs.font, isMultiple: false)
+        fm.orderFrontFontPanel(sender)
+    }
+
+    @objc func changeFont(_ sender: NSFontManager?) {
+        guard let sender else { return }
+        setFont(sender.convert(Prefs.font))
+    }
+
+    @objc func biggerFont(_ sender: Any?) { setFont(NSFontManager.shared.convert(Prefs.font, toSize: min(Prefs.font.pointSize + 1, 40))) }
+    @objc func smallerFont(_ sender: Any?) { setFont(NSFontManager.shared.convert(Prefs.font, toSize: max(Prefs.font.pointSize - 1, 8))) }
+    @objc func resetFont(_ sender: Any?) { setFont(Prefs.defaultFont) }
+
+    private func setFont(_ f: NSFont) {
+        Prefs.font = f
+        editor.applyFont()
+    }
+    @objc func prevTab(_ sender: Any?) { editor.cycle(-1) }
+
+    func windowShouldClose(_ sender: NSWindow) -> Bool { editor.confirmCloseAll() }
+    func applicationShouldTerminateAfterLastWindowClosed(_ s: NSApplication) -> Bool { true }
+    func applicationShouldTerminate(_ s: NSApplication) -> NSApplication.TerminateReply {
+        editor.confirmCloseAll() ? .terminateNow : .terminateCancel
+    }
+    func applicationWillTerminate(_ n: Notification) { LSPHub.shared.shutdown() }
+
+    func buildMenu() -> NSMenu {
+        let main = NSMenu()
+        func item(_ t: String, _ a: Selector, _ k: String, _ m: NSEvent.ModifierFlags = .command, tag: Int = 0) -> NSMenuItem {
+            let i = NSMenuItem(title: t, action: a, keyEquivalent: k)
+            i.keyEquivalentModifierMask = m
+            i.tag = tag
+            return i
+        }
+        func sub(_ title: String, _ items: [NSMenuItem]) {
+            let m = NSMenu(title: title)
+            items.forEach(m.addItem)
+            let holder = NSMenuItem()
+            holder.submenu = m
+            main.addItem(holder)
+        }
+        let find = #selector(NSResponder.performTextFinderAction(_:))
+        sub("lide", [
+            item("Hide lide", #selector(NSApplication.hide(_:)), "h"),
+            .separator(),
+            item("Quit lide", #selector(NSApplication.terminate(_:)), "q"),
+        ])
+        sub("File", [
+            item("Open File…", #selector(openFile(_:)), "o"),
+            item("Open Folder…", #selector(openFolder(_:)), "o", [.command, .option]),
+            .separator(),
+            item("Go to File…", #selector(goToFile(_:)), "o", [.command, .shift]),
+            item("Find in Files…", #selector(findInFiles(_:)), "f", [.command, .shift]),
+            .separator(),
+            item("Save", #selector(save(_:)), "s"),
+            item("Close Tab", #selector(closeTab(_:)), "w"),
+        ])
+        sub("Edit", [
+            item("Undo", Selector(("undo:")), "z"),
+            item("Redo", Selector(("redo:")), "z", [.command, .shift]),
+            .separator(),
+            item("Cut", #selector(NSText.cut(_:)), "x"),
+            item("Copy", #selector(NSText.copy(_:)), "c"),
+            item("Paste", #selector(NSText.paste(_:)), "v"),
+            item("Select All", #selector(NSText.selectAll(_:)), "a"),
+            .separator(),
+            item("Find…", find, "f", tag: 1),
+            item("Find and Replace…", find, "f", [.command, .option], tag: 12),
+            item("Find Next", find, "g", tag: 2),
+            item("Find Previous", find, "g", [.command, .shift], tag: 3),
+        ])
+        let icons = NSMenuItem(title: "File Icons", action: nil, keyEquivalent: "")
+        icons.submenu = NSMenu(title: "File Icons")
+        for t in IconTheme.allCases {
+            let i = NSMenuItem(title: t.rawValue, action: #selector(setIconTheme(_:)), keyEquivalent: "")
+            i.representedObject = t.rawValue
+            icons.submenu?.addItem(i)
+        }
+        sub("View", [
+            icons,
+            .separator(),
+            item("Font…", #selector(showFonts(_:)), "t"),
+            item("Bigger", #selector(biggerFont(_:)), "="),
+            item("Smaller", #selector(smallerFont(_:)), "-"),
+            item("Default Size", #selector(resetFont(_:)), "0"),
+            .separator(),
+            item("Next Tab", #selector(nextTab(_:)), "}"),
+            item("Previous Tab", #selector(prevTab(_:)), "{"),
+        ])
+        return main
+    }
+}
