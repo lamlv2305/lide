@@ -105,7 +105,7 @@ enum FindEngine {
         guard !o.query.isEmpty else { return nil }
         var p = o.regex ? o.query : NSRegularExpression.escapedPattern(for: o.query)
         if o.wholeWord { p = "\\b(?:" + p + ")\\b" }
-        return try? NSRegularExpression(pattern: p, options: o.matchCase ? [] : [.caseInsensitive])
+        return try? NSRegularExpression(pattern: p, options: o.matchCase ? [.anchorsMatchLines] : [.caseInsensitive, .anchorsMatchLines]) // ^ and $ are per line, as in an editor
     }
 
     static func matches(_ s: NSString, _ o: FindOptions, limit: Int = 50_000) -> [NSRange]? {
@@ -320,7 +320,7 @@ extension EditorArea {
 
     func showFind(replace: Bool = false) {
         guard let d = current else { return }
-        if replace { findBar.showsReplace = true }
+        if replace { findBar.showsReplace = true } else if findBar.isHidden { findBar.showsReplace = false } // plain Cmd-F after a replace session: find only
         findBar.replaceEnabled = canReplace
         findHeight.constant = Style.findH * (findBar.showsReplace ? 2 : 1)
         if findBar.isHidden { findBar.isHidden = false }
@@ -403,7 +403,7 @@ extension EditorArea {
         guard canReplace, let d = current, let re = FindEngine.regex(findBar.options) else { return }
         let sel = d.textView.selectedRange(), s = d.ns as String
         var from = sel.location
-        if sel.length > 0, let m = re.firstMatch(in: s, options: [.anchored, .withTransparentBounds], range: sel), m.range == sel {
+        if sel.length > 0, let m = re.firstMatch(in: s, options: [.anchored, .withTransparentBounds, .withoutAnchoringBounds], range: sel), m.range == sel {
             let rep = replacementText(re, m, s)
             d.textView.insertText(rep, replacementRange: sel)
             from = sel.location + (rep as NSString).length
@@ -411,7 +411,7 @@ extension EditorArea {
         let ns = d.ns, str = ns as String
         func first(_ r: NSRange) -> NSRange? {
             var hit: NSRange?
-            re.enumerateMatches(in: str, options: [.withTransparentBounds], range: r) { m, _, stop in
+            re.enumerateMatches(in: str, options: [.withTransparentBounds, .withoutAnchoringBounds], range: r) { m, _, stop in
                 if let m, m.range.length > 0 { hit = m.range; stop.pointee = true }
             }
             return hit
@@ -1285,6 +1285,25 @@ func replaceSelfTest() {
     alertSink = nil
     precondition(got == 0 && told.contains("changed while Replace All") && (d.ns as String).contains("foo") && !(d.ns as String).contains("Q"), "stale replace aborts: \(told)")
     inSync("aborted replace")
+    // ^ is a line start, also when the search starts mid-text: Replace twice reaches line 2, Replace All agrees
+    area.open(make("anchor.txt", "aab\naab\n"))
+    let ad = area.current!
+    area.findBar.setRegex(true)
+    area.findBar.set(query: "^a"); area.findBar.setReplacement("X")
+    ad.textView.setSelectedRange(NSRange(location: 0, length: 0))
+    area.replaceCurrent(); area.replaceCurrent() // first selects, second replaces
+    area.replaceCurrent(); area.replaceCurrent()
+    precondition(ad.ns as String == "Xab\nXab\n", "one at a time with an anchor: \((ad.ns as String).debugDescription)")
+    area.open(make("anchor2.txt", "aab\naab\n"))
+    let ad2 = area.current!
+    area.replaceAll { _ in }
+    spin(10) { (ad2.ns as String) != "aab\naab\n" }
+    precondition(ad2.ns as String == "Xab\nXab\n", "replace all with an anchor: \((ad2.ns as String).debugDescription)")
+    area.findBar.setRegex(false)
+    area.closeFind()
+    area.showFind()
+    precondition(!area.findBar.showsReplace && area.findHeight.constant == Style.findH, "plain Cmd-F reopens without the replace row")
+    area.show(d)
     // a literal "$1" stays literal when regex is off
     area.findBar.setRegex(false)
     area.findBar.set(query: "bar")
