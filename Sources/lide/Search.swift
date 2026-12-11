@@ -9,10 +9,23 @@ struct Hit: Equatable {
     let text: String
 }
 
+/// For finding and running tools: keep absolute entries only, drop folders inside the project (a repo must not
+/// plant its own "rg" or "gopls"), drop repeats. Whole path components are compared, after symlinks.
+func sanitizePath(_ dirs: [String], root: URL?) -> [String] {
+    let rootPath = root?.resolvingSymlinksInPath().path
+    var seen = Set<String>()
+    return dirs.compactMap { d in
+        guard d.hasPrefix("/") else { return nil }
+        if let rootPath, pathInside(URL(fileURLWithPath: d).resolvingSymlinksInPath().path, root: rootPath) { return nil }
+        let clean = URL(fileURLWithPath: d).standardizedFileURL.path
+        return seen.insert(clean).inserted ? clean : nil
+    }
+}
+
 /// Search is ripgrep (rg on PATH): it is fast and already skips .gitignore'd files.
 enum Ripgrep {
-    static var dirs: [String] = (ProcessInfo.processInfo.environment["PATH"] ?? "").split(separator: ":").map(String.init)
-        + ["/opt/homebrew/bin", "/usr/local/bin"]
+    static var dirs: [String] = sanitizePath((ProcessInfo.processInfo.environment["PATH"] ?? "").split(separator: ":").map(String.init)
+        + ["/opt/homebrew/bin", "/usr/local/bin"], root: nil)
     static var exe: String? { dirs.lazy.map { $0 + "/rg" }.first(where: FileManager.default.isExecutableFile) }
 
     /// The query is passed with -e so one starting with "-" is never read as a flag.
@@ -100,6 +113,9 @@ final class RgRun {
         p.standardOutput = out
         p.standardError = FileHandle.nullDevice
         p.standardInput = FileHandle.nullDevice // else rg may read stdin
+        var env = ProcessInfo.processInfo.environment
+        env["PATH"] = Ripgrep.dirs.joined(separator: ":")
+        p.environment = env
         var split = LineSplitter() // only touched by the reader callback, which is serial
         let flush: () -> Void = { [weak self] in // main
             s.lock.lock(); let items = s.items; s.items = []; s.scheduled = false; let dead = s.dead; s.lock.unlock()

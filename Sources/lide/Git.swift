@@ -82,10 +82,18 @@ final class GitStatus {
 
     /// The file as staged in git (what VS Code diffs against), or nil if untracked or not in a repo.
     static func stagedText(_ url: URL) -> String? {
-        git(["show", ":./" + url.lastPathComponent], in: url.deletingLastPathComponent()).flatMap { String(data: $0, encoding: .utf8) }
+        let dir = url.deletingLastPathComponent()
+        guard !definesFilter(in: dir) else { return nil }
+        return git(["show", ":./" + url.lastPathComponent], in: dir).flatMap { String(data: $0, encoding: .utf8) }
     }
 
     // MARK: running git
+
+    /// A repo's own config can name a filter (filter.x.clean) that git runs on status/show. Then we don't ask git for file states.
+    /// --includes: an include.path in the repo config counts too. Global config is the user's own and is not checked.
+    static func definesFilter(in dir: URL) -> Bool {
+        git(["config", "--local", "--includes", "--get-regexp", #"^filter\."#], in: dir).map { !$0.isEmpty } ?? false
+    }
 
     private static func git(_ args: [String], in dir: URL) -> Data? {
         let p = Process()
@@ -112,9 +120,9 @@ final class GitStatus {
     }
 
     private static func load(_ root: URL) -> (top: String, files: [String: GitState], ignored: Set<String>)? {
-        guard let t = git(["rev-parse", "--show-toplevel"], in: root),
+        guard !definesFilter(in: root), let t = git(["rev-parse", "--show-toplevel"], in: root),
               let top = String(data: t, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
-              let status = git(["status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignored=matching"], in: root)
+              let status = git(["status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignored=matching", "--ignore-submodules=all"], in: root)
         else { return nil } // not a repo, or no git
         let p = parse(status)
         return (URL(fileURLWithPath: top).resolvingSymlinksInPath().path, p.files, p.ignored)

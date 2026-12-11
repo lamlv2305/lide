@@ -2,6 +2,9 @@ import Foundation
 
 enum LSPStatus { case starting, ready, notFound, crashed }
 
+/// What the status bar shows for one doc: restricted = its folder is not trusted, so no server was started.
+enum LSPDocStatus { case restricted, server(LSPStatus) }
+
 /// col is a UTF-16 unit count, as LSP expects (we only offer utf-16 in initialize).
 struct LSPPosition: Equatable { var line: Int; var col: Int }
 struct LSPRange: Equatable { var start: LSPPosition; var end: LSPPosition }
@@ -20,25 +23,34 @@ struct LSPCompletionList { var items: [LSPCompletionItem]; var isIncomplete: Boo
 // MARK: framing
 
 /// Splits a byte stream into JSON-RPC bodies. Content-Length counts bytes, not characters.
+/// A bad header, a length outside 0...maxBody or a header over maxHeader sets `corrupt`: the stream cannot be trusted, restart the server.
 struct LSPFrames {
+    static let maxBody = 64 << 20, maxHeader = 8192
     private var buf = Data()
+    private(set) var corrupt = false
 
     mutating func feed(_ data: Data) -> [Data] {
+        guard !corrupt else { return [] }
         buf.append(data)
         var out: [Data] = []
         let sep = Data("\r\n\r\n".utf8)
         while let h = buf.range(of: sep) {
             let header = String(decoding: buf[buf.startIndex..<h.lowerBound], as: UTF8.self)
-            guard let lenLine = header.split(separator: "\r\n").first(where: { $0.lowercased().hasPrefix("content-length:") }),
-                  let len = Int(lenLine.split(separator: ":")[1].trimmingCharacters(in: .whitespaces)) else {
-                buf.removeSubrange(buf.startIndex..<h.upperBound)
-                continue
+            let key = "content-length:"
+            guard header.utf8.count <= LSPFrames.maxHeader,
+                  let lenLine = header.split(separator: "\r\n").first(where: { $0.lowercased().hasPrefix(key) }),
+                  let len = Int(lenLine.dropFirst(key.count).trimmingCharacters(in: .whitespaces)),
+                  len >= 0, len <= LSPFrames.maxBody else {
+                corrupt = true
+                buf = Data()
+                return out
             }
             guard buf.distance(from: h.upperBound, to: buf.endIndex) >= len else { break } // wait for the rest
             let end = buf.index(h.upperBound, offsetBy: len)
             out.append(Data(buf[h.upperBound..<end]))
             buf = Data(buf[end...])
         }
+        if buf.count > LSPFrames.maxHeader, buf.range(of: sep) == nil { corrupt = true; buf = Data() }
         return out
     }
 }
@@ -236,7 +248,15 @@ func lspSelfTest() {
     for b in wire { bytes += one.feed(Data([b])) }
     precondition(bytes == bodies, "byte by byte")
     var junk = LSPFrames()
-    precondition(junk.feed(Data("X-Foo: 1\r\n\r\n".utf8) + lspFrame(bodies[1])) == [bodies[1]], "header without length is skipped")
+    precondition(junk.feed(lspFrame(bodies[1]) + Data("X-Foo: 1\r\n\r\n".utf8)) == [bodies[1]] && junk.corrupt, "header without length is corrupt, earlier frames kept")
+    for bad in ["Content-Length: -1", "Content-Length: 99999999999999999999", "Content-Length: 67108865", "Content-Length:", "Content-Length: abc"] {
+        var f = LSPFrames()
+        _ = f.feed(Data((bad + "\r\n\r\n").utf8))
+        precondition(f.corrupt && f.feed(lspFrame(bodies[1])).isEmpty, "bad length: \(bad)")
+    }
+    var huge = LSPFrames()
+    _ = huge.feed(Data(repeating: 65, count: LSPFrames.maxHeader + 1))
+    precondition(huge.corrupt, "endless header")
 
     // UTF-16 positions
     let t = "a\u{1F600}b\n\u{3bb}\n\nend" as NSString
@@ -283,5 +303,139 @@ func lspSelfTest() {
     let saved = getenv("LIDE_LSP_PATH").map { String(cString: $0) }
     setenv("LIDE_LSP_PATH", "/a:/b", 1)
     precondition(shellPath() == ["/a", "/b"], "LIDE_LSP_PATH overrides the search path")
+    securitySelfTest()
     if let saved { setenv("LIDE_LSP_PATH", saved, 1) } else { unsetenv("LIDE_LSP_PATH") }
+}
+
+// MARK: trust (restricted mode)
+
+/// A trusted folder, remembered by real path plus device and inode: a folder swapped in under the same name is not trusted.
+struct LSPTrustRecord: Equatable { var path: String; var dev: UInt64; var ino: UInt64 }
+
+/// True when path is root or inside it, comparing whole path components ("/a/foobar" is not inside "/a/foo").
+func pathInside(_ path: String, root: String) -> Bool {
+    let a = URL(fileURLWithPath: path).pathComponents, b = URL(fileURLWithPath: root).pathComponents
+    return a.count >= b.count && Array(a.prefix(b.count)) == b
+}
+
+final class LSPTrustStore {
+    static let shared = LSPTrustStore(defaults: .standard)
+    var home = NSHomeDirectory() // tests change it
+    private let defaults: UserDefaults
+    private let key = "lide.trustedRoots"
+    private var session: [LSPTrustRecord] = [] // trustForThisRun: never written to disk
+
+    init(defaults: UserDefaults) { self.defaults = defaults }
+
+    var saved: [LSPTrustRecord] {
+        (defaults.array(forKey: key) as? [[String: Any]] ?? []).compactMap {
+            guard let p = $0["path"] as? String, let d = $0["dev"] as? UInt64, let i = $0["ino"] as? UInt64 else { return nil }
+            return LSPTrustRecord(path: p, dev: d, ino: i)
+        }
+    }
+
+    private static func resolved(_ url: URL) -> String { url.resolvingSymlinksInPath().path }
+
+    private static func identity(_ path: String) -> LSPTrustRecord? {
+        var st = stat()
+        guard stat(path, &st) == 0, (st.st_mode & S_IFMT) == S_IFDIR else { return nil }
+        return LSPTrustRecord(path: path, dev: UInt64(truncatingIfNeeded: st.st_dev), ino: UInt64(st.st_ino))
+    }
+
+    /// File or folder: trusted when inside a trusted root that is still the same folder on disk.
+    func isTrusted(_ url: URL) -> Bool {
+        let p = LSPTrustStore.resolved(url)
+        return (saved + session).contains { pathInside(p, root: $0.path) && LSPTrustStore.identity($0.path) == $0 }
+    }
+
+    /// Refuses "/", the home folder itself and anything that is not a folder.
+    @discardableResult
+    func trust(_ root: URL, persist: Bool = true) -> Bool {
+        let p = LSPTrustStore.resolved(root)
+        guard p != "/", p != LSPTrustStore.resolved(URL(fileURLWithPath: home)), let rec = LSPTrustStore.identity(p) else { return false }
+        if persist {
+            let kept = saved.filter { $0.path != rec.path }
+            defaults.set((kept + [rec]).map { ["path": $0.path, "dev": $0.dev, "ino": $0.ino] as [String: Any] }, forKey: key)
+        } else {
+            session.removeAll { $0.path == rec.path }
+            session.append(rec)
+        }
+        return true
+    }
+}
+
+func securitySelfTest() {
+    let fm = FileManager.default
+    let base = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("lide-sec-\(getpid())").resolvingSymlinksInPath()
+    try? fm.removeItem(at: base)
+    defer { try? fm.removeItem(at: base) }
+    func mk(_ p: String) -> URL { let u = base.appendingPathComponent(p); try? fm.createDirectory(at: u, withIntermediateDirectories: true); return u }
+    func touch(_ u: URL) -> URL { fm.createFile(atPath: u.path, contents: Data()); return u }
+    let foo = mk("a/foo"), foobar = mk("a/foobar"), home = mk("home"), b = mk("b")
+    let link = base.appendingPathComponent("link")
+    try? fm.createSymbolicLink(at: link, withDestinationURL: foo)
+    let escape = foo.appendingPathComponent("escape")
+    try? fm.createSymbolicLink(at: escape, withDestinationURL: foobar)
+    let suite = "lide.selftest.\(getpid())"
+    let defaults = UserDefaults(suiteName: suite)!
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let store = LSPTrustStore(defaults: defaults)
+    store.home = home.path
+
+    precondition(!store.isTrusted(foo), "nothing trusted at first")
+    precondition(store.trust(foo), "trust a folder")
+    precondition(store.isTrusted(touch(foo.appendingPathComponent("x.go"))) && store.isTrusted(foo), "inside the root")
+    precondition(!store.isTrusted(touch(foobar.appendingPathComponent("y.go"))), "/a/foobar is not inside /a/foo")
+    precondition(store.isTrusted(link.appendingPathComponent("x.go")), "a symlink into the root resolves into it")
+    precondition(!store.isTrusted(escape.appendingPathComponent("y.go")), "a symlink out of the root resolves out of it")
+    precondition(LSPTrustStore(defaults: defaults).isTrusted(foo), "persisted")
+
+    let store2 = LSPTrustStore(defaults: UserDefaults(suiteName: suite + ".2")!)
+    defer { UserDefaults().removePersistentDomain(forName: suite + ".2") }
+    store2.home = home.path
+    precondition(store2.trust(link) && store2.saved.first?.path == foo.path, "symlinked root is stored by its real path")
+    precondition(!store2.trust(URL(fileURLWithPath: "/")) && !store2.trust(home) && !store2.trust(base.appendingPathComponent("nope")), "refuse /, home, missing folder")
+    precondition(!LSPTrustStore(defaults: defaults).trust(URL(fileURLWithPath: NSHomeDirectory())), "refuse the real home folder")
+    precondition(!store2.trust(touch(base.appendingPathComponent("file.txt"))), "refuse a file")
+
+    precondition(store.trust(b) && store.isTrusted(b.appendingPathComponent("z")), "trust b")
+    try? fm.moveItem(at: b, to: base.appendingPathComponent("b.old"))
+    _ = mk("b")
+    precondition(!store.isTrusted(b), "a replaced folder (new inode) loses trust")
+
+    let run = LSPTrustStore(defaults: UserDefaults(suiteName: suite + ".3")!)
+    defer { UserDefaults().removePersistentDomain(forName: suite + ".3") }
+    run.trust(foobar, persist: false)
+    precondition(run.isTrusted(foobar) && run.saved.isEmpty, "trustForThisRun is not saved")
+
+    // PATH: absolute entries only, none inside the project
+    let proj = mk("proj")
+    precondition(sanitizePath(["/usr/bin", "bin", ".", "", proj.path + "/node_modules/.bin", "/usr/bin", base.path + "/projx/bin", proj.path + "/../proj/bin"], root: proj)
+                 == ["/usr/bin", base.path + "/projx/bin"], "sanitizePath")
+    precondition(sanitizePath(["/a", "rel"], root: nil) == ["/a"], "sanitizePath without root")
+
+    // decodeTokens: bad numbers stop decoding, never crash
+    let ls = [0, 10]
+    let good = [1, 0, 2, 0, 0]
+    for bad in [[Int.max, 0, 1, 0, 0], [0, Int.max, 1, 0, 0], [0, 0, Int.max, 0, 0], [0, -5, 1, 0, 0], [-1, 0, 1, 0, 0], [0, 0, -1, 0, 0], [0, 0, 1, -1, 0]] {
+        let r = decodeTokens(good + bad + good, lineStarts: ls, legend: ["k"], length: 100)
+        precondition(r.count == 1 && r[0].0 == NSRange(location: 10, length: 2), "decodeTokens \(bad): \(r)")
+    }
+    precondition(decodeTokens([5, 0, 1, 0, 0], lineStarts: ls, legend: ["k"], length: 100).isEmpty, "line past the end is skipped")
+
+    // git: a repo-local filter.* is detected (status could run it)
+    let repo = mk("repo")
+    func git(_ a: [String]) {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+        p.arguments = ["-C", repo.path] + a
+        p.standardOutput = FileHandle.nullDevice; p.standardError = FileHandle.nullDevice
+        try? p.run(); p.waitUntilExit()
+    }
+    git(["init", "-q"])
+    precondition(!GitStatus.definesFilter(in: repo), "no filter")
+    git(["config", "core.autocrlf", "false"])
+    precondition(!GitStatus.definesFilter(in: repo), "other config is fine")
+    git(["config", "filter.evil.clean", "true"])
+    precondition(GitStatus.definesFilter(in: repo), "filter.* in repo config")
 }
