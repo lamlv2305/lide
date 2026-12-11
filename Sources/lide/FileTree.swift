@@ -3,9 +3,11 @@ import AppKit
 final class Node {
     let url: URL
     let isDir: Bool
-    lazy var children: [Node] = Node.load(url) // read a folder only when expanded
+    var children: [Node] = [] // filled off main when the folder is first expanded
+    var loaded: Bool
+    var loading = false
 
-    init(_ url: URL, _ isDir: Bool) { self.url = url; self.isDir = isDir }
+    init(_ url: URL, _ isDir: Bool) { self.url = url; self.isDir = isDir; loaded = !isDir }
 
     static func load(_ url: URL) -> [Node] {
         let items = (try? FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: [.isDirectoryKey])) ?? []
@@ -47,8 +49,26 @@ final class FileTree: NSObject, NSOutlineViewDataSource, NSOutlineViewDelegate {
     }
 
     func setRoot(_ url: URL) {
-        root = Node(url, true)
+        let r = Node(url, true)
+        root = r
         outline.reloadData()
+        load(r) { [weak self] in if self?.root === r { self?.outline.reloadData() } }
+    }
+
+    /// List a folder on a background queue; then runs on main. A second call while loading does nothing.
+    private func load(_ n: Node, then: @escaping () -> Void) {
+        guard !n.loading else { return }
+        n.loading = true
+        DispatchQueue.global(qos: .userInitiated).async {
+            let items = Node.load(n.url)
+            DispatchQueue.main.async { n.children = items; n.loaded = true; n.loading = false; then() }
+        }
+    }
+
+    func outlineView(_ o: NSOutlineView, shouldExpandItem item: Any) -> Bool {
+        guard let n = item as? Node, !n.loaded else { return true }
+        load(n) { [weak self] in self?.outline.reloadItem(n, reloadChildren: true); self?.outline.expandItem(n) }
+        return false // expands once the listing is in
     }
 
     /// Redraw rows (new icon theme or git status) without collapsing anything.
