@@ -86,7 +86,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         editor.onSaved = { [weak self] in self?.git.refresh() }
         editor.onStatus = { [weak self] in self?.rootView.status.info = $0 }
         rootView.status.onTrust = { [weak self] in self?.trustWorkspace() }
-        NotificationCenter.default.addObserver(forName: LSPHub.trustDidChange, object: nil, queue: .main) { [weak self] _ in self?.editor.emitStatus() }
+        NotificationCenter.default.addObserver(forName: LSPHub.trustDidChange, object: nil, queue: .main) { [weak self] _ in self?.editor.emitStatus(); self?.git.refresh() } // git may now be allowed to run
         setupEditorCommands()
         git.onChange = { [weak self] in
             self?.tree.refresh(); self?.editor.updateTabs(); self?.editor.reloadBases()
