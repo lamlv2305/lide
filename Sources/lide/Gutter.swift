@@ -19,6 +19,20 @@ struct LineMarks: Equatable {
 final class OverlayScrollView: NSScrollView {
     override var scrollerStyle: NSScroller.Style { get { .overlay } set {} }
     override var scrollerKnobStyle: NSScroller.KnobStyle { get { .light } set {} }
+
+    /// True while the text starts right of the gutter (the clip's origin is minus the left inset).
+    var atLeftEdge: Bool { contentView.bounds.origin.x == -contentView.contentInsets.left }
+
+    /// The ruler becomes the left inset only when the scroll view is laid out. A doc opened before that (or a gutter that grew)
+    /// sat at x = 0, under the line numbers: whoever is at the left edge stays at the left edge when the inset changes.
+    override func tile() {
+        let was = atLeftEdge
+        super.tile()
+        if was, !atLeftEdge {
+            contentView.scroll(to: NSPoint(x: -contentView.contentInsets.left, y: contentView.bounds.origin.y))
+            reflectScrolledClipView(contentView)
+        }
+    }
 }
 
 /// Line numbers plus VS Code style change bars, drawn left of the editor.
@@ -48,11 +62,13 @@ final class Gutter: NSRulerView {
         let t = (CGFloat(digits) * w + 24).rounded()
         if t != ruleThickness, let sv = scrollView {
             let clip = sv.contentView, delta = t - ruleThickness
+            let left = (sv as? OverlayScrollView)?.atLeftEdge ?? false // tile() keeps those at the left edge itself
             ruleThickness = t
             sv.tile()
-            // keep the same text under the eye when the gutter grows or shrinks
-            clip.scroll(to: NSPoint(x: clip.bounds.origin.x - delta, y: clip.bounds.origin.y))
-            sv.reflectScrolledClipView(clip)
+            if !left { // keep the same text under the eye when the gutter grows or shrinks
+                clip.scroll(to: NSPoint(x: clip.bounds.origin.x - delta, y: clip.bounds.origin.y))
+                sv.reflectScrolledClipView(clip)
+            }
         }
         d.fitWidth()
     }

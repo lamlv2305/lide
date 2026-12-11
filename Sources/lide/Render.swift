@@ -32,11 +32,9 @@ func renderMain(args: [String]) -> Never {
         while !cond() { if Date() > end { return false }; spin(0.02) }
         return true
     }
-    func nudge() { // an unshown window never scrolls: put the text clear of the gutter and ask for colors once
+    func nudge() { // an unshown window never scrolls: ask for colors once (the text already starts right of the gutter)
         guard let doc = d.editor.current else { return }
-        let clip = doc.scroll.contentView
-        clip.scroll(to: NSPoint(x: -clip.contentInsets.left, y: 0))
-        doc.scroll.reflectScrolledClipView(clip)
+        doc.scroll.reflectScrolledClipView(doc.scroll.contentView)
     }
     func shot(_ name: String, dark: Bool) {
         d.window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
