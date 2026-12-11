@@ -189,6 +189,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     func editCheck() {
         func spin(_ s: Double) { RunLoop.main.run(until: Date() + s) }
         func check(_ ok: Bool, _ what: String) { if !ok { print("FAIL: \(what)"); exit(1) } }
+        if let root = search.root { LSPHub.trustForThisRun(root) } // a flag the user typed: servers may run, not saved
         guard let d = editor.current else { check(false, "no open doc"); return }
         let clip = d.scroll.contentView
         check(d.scroll.scrollerStyle == .overlay && d.scroll.horizontalScroller?.scrollerStyle == .overlay, "overlay scrollbars")
@@ -273,7 +274,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         let lastFunc = ns().range(of: "func", options: .backwards)
         if lastFunc.location != NSNotFound {
             let c = d.textView.layoutManager!.temporaryAttribute(.foregroundColor, atCharacterIndex: lastFunc.location, effectiveRange: nil) as? NSColor
-            check(c == Theme.keyword, "keyword colored after scrolling to the end")
+            // tree-sitter paints Style palette colors (not Theme's dynamic ones), so compare with the palette for this appearance
+            check(c == Style.pal(d.textView.effectiveAppearance).color(for: "keyword"), "keyword colored after scrolling to the end")
         }
         if d.lsp != nil { check(d.tokenRange.contains(ns().length - 2), "LSP tokens cover the end after scrolling") }
         // no wrap: the first line (long, with tabs, in the wide test file) is one visual line
