@@ -405,8 +405,9 @@ extension EditorArea {
                 let ms = re.matches(in: snap as String, options: [], range: NSRange(location: 0, length: snap.length)).map(\.range).filter { $0.length > 0 }
                 let hit = (forward ? ms.first : ms.last).map { NSRange(location: $0.location + range.location, length: $0.length) }
                 DispatchQueue.main.async {
-                    guard let self, let d, token == self.ui.stepToken, d.edits == mark, d === self.current, let t = hit else { return }
-                    self.jumpToMatch(d, t)
+                    guard let self, let d, token == self.ui.stepToken, d.edits == mark, d === self.current else { return }
+                    if let t = hit { self.jumpToMatch(d, t) } else { self.findBar.setCount(current: 0, total: 0) } // nothing in the 8 MB around the caret
+
                 }
             }
             return
@@ -1110,4 +1111,17 @@ func reviewSelfTest() {
     precondition(d.textView.layoutManager?.temporaryAttribute(.foregroundColor, atCharacterIndex: 0, effectiveRange: &run) != nil && d.painted.length > 0, "first screen is colored")
     spin(60) { d.loaded && d.syntax.ts != nil }
     precondition(d.syntax.ts != nil && d.syntax.quick == nil, "the full parse replaces the quick one")
+
+    // the caret starts at the top, also after the rest streamed in
+    area.open(make("top.ts", ts))
+    d = area.current!
+    precondition(d.textView.selectedRange() == NSRange(location: 0, length: 0), "caret at the top on open: \(d.textView.selectedRange())")
+    // an edit before the full parse drops the prefix tree
+    precondition(d.syntax.ts == nil && d.syntax.quick != nil, "prefix tree present")
+    d.syntaxEdited(NSRange(location: 0, length: 1), delta: 1)
+    precondition(d.syntax.quick == nil, "early edit drops the stale prefix tree")
+    spin(60) { d.loaded }
+    precondition(d.textView.selectedRange() == NSRange(location: 0, length: 0), "caret still at the top after the load: \(d.textView.selectedRange())")
+    area.open(make("tiny.txt", "a\nb\n"))
+    precondition(area.current!.textView.selectedRange() == NSRange(location: 0, length: 0), "caret at the top of a small file")
 }

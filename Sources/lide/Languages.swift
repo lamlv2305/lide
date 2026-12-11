@@ -116,7 +116,7 @@ extension Doc {
 
     /// From didProcessEditing: range is the edited range in the new text.
     func syntaxEdited(_ range: NSRange, delta: Int) {
-        guard let t = syntax.ts else { return }
+        guard let t = syntax.ts else { syntax.quick = nil; return } // an early edit makes the prefix tree stale: plain text until the full parse
         let old = NSRange(location: range.location, length: range.length - delta)
         syntax.repaint += t.edit(range: old, newLength: range.length, text: ns)
         syntax.repaint.append(range)
