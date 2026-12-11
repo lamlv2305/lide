@@ -348,11 +348,20 @@ final class LSPTrustStore {
         return (saved + session).contains { pathInside(p, root: $0.path) && LSPTrustStore.identity($0.path) == $0 }
     }
 
+    /// Too much to trust in one click: "/" and every parent of home, home itself, a whole disk under /Volumes,
+    /// and ~/Downloads, ~/Desktop, ~/Documents themselves (folders inside them are fine).
+    static func tooBroad(_ p: String, home: String) -> Bool {
+        let c = URL(fileURLWithPath: p).pathComponents
+        if pathInside(home, root: p) { return true }
+        if c.count == 3, c[1] == "Volumes" { return true }
+        return ["Downloads", "Desktop", "Documents"].contains { p == home + "/" + $0 }
+    }
+
     /// Refuses "/", the home folder itself and anything that is not a folder.
     @discardableResult
     func trust(_ root: URL, persist: Bool = true) -> Bool {
         let p = LSPTrustStore.resolved(root)
-        guard p != "/", p != LSPTrustStore.resolved(URL(fileURLWithPath: home)), let rec = LSPTrustStore.identity(p) else { return false }
+        guard !LSPTrustStore.tooBroad(p, home: LSPTrustStore.resolved(URL(fileURLWithPath: home))), let rec = LSPTrustStore.identity(p) else { return false }
         if persist {
             let kept = saved.filter { $0.path != rec.path }
             defaults.set((kept + [rec]).map { ["path": $0.path, "dev": $0.dev, "ino": $0.ino] as [String: Any] }, forKey: key)
@@ -396,6 +405,12 @@ func securitySelfTest() {
     precondition(store2.trust(link) && store2.saved.first?.path == foo.path, "symlinked root is stored by its real path")
     precondition(!store2.trust(URL(fileURLWithPath: "/")) && !store2.trust(home) && !store2.trust(base.appendingPathComponent("nope")), "refuse /, home, missing folder")
     precondition(!LSPTrustStore(defaults: defaults).trust(URL(fileURLWithPath: NSHomeDirectory())), "refuse the real home folder")
+    let dl = mk("home/Downloads"), docs = mk("home/Documents"), mine = mk("home/Documents/proj")
+    precondition(!store2.trust(dl) && !store2.trust(docs) && !store2.trust(mk("home/Desktop")), "refuse ~/Downloads, ~/Documents, ~/Desktop")
+    precondition(!store2.trust(base), "refuse a parent of home")
+    precondition(store2.trust(mine), "a folder inside ~/Documents is fine")
+    precondition(LSPTrustStore.tooBroad("/Users", home: "/Users/me") && LSPTrustStore.tooBroad("/Volumes/T9", home: "/Users/me")
+                 && !LSPTrustStore.tooBroad("/Volumes/T9/code", home: "/Users/me") && !LSPTrustStore.tooBroad("/Users/me/code", home: "/Users/me"), "tooBroad")
     precondition(!store2.trust(touch(base.appendingPathComponent("file.txt"))), "refuse a file")
 
     precondition(store.trust(b) && store.isTrusted(b.appendingPathComponent("z")), "trust b")
@@ -438,4 +453,19 @@ func securitySelfTest() {
     precondition(!GitStatus.definesFilter(in: repo), "other config is fine")
     git(["config", "filter.evil.clean", "true"])
     precondition(GitStatus.definesFilter(in: repo), "filter.* in repo config")
+    let wt = mk("repo2")
+    func git2(_ a: [String]) {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+        p.arguments = ["-C", wt.path] + a
+        p.standardOutput = FileHandle.nullDevice; p.standardError = FileHandle.nullDevice
+        try? p.run(); p.waitUntilExit()
+    }
+    git2(["init", "-q"])
+    git2(["config", "extensions.worktreeConfig", "true"])
+    git2(["config", "--worktree", "filter.evil.clean", "true"])
+    precondition(GitStatus.definesFilter(in: wt), "filter.* in config.worktree")
+    precondition(GitStatus.filterIsLocal(Data("global\tfilter.lfs.clean git-lfs clean\n".utf8)) == false
+                 && GitStatus.filterIsLocal(Data("global\tfilter.lfs.clean x\nlocal\tfilter.a.b c\n".utf8)), "scope parse: global ok, local not")
+    precondition(GitStatus.filterIsLocal(Data("worktree\tfilter.a.b c\n".utf8)), "worktree scope")
 }
