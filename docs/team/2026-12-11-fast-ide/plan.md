@@ -18,13 +18,14 @@ Spec: spec.md. Brief: context.md. Size L, run as 3 batches, every merge leaves a
 
 ## Batches
 - B1 (parallel): t1 spine perf | t2 vendor + wrapper | t3 LSP protocol | t4 icon + UI views
-- B2: t5 spine: language packs + tree-sitter + new LSP API wiring (needs t1, t2, t3 merged)
+- B2: t5 spine: language packs + tree-sitter + new LSP API wiring (needs all of B1 merged)
 - B3: t6 spine: Zed chrome + LSP UI wiring (needs t4, t5 merged)
 - Then: security-reviewer -> verifier -> reviewer.
 
 ## Time boxes (GMT+7) and cut rule
 - B1 merged by 23:30; B2 merged by 03:30; B3 merged by 07:00; security + verify + review 07:00-09:30; report by 09:45.
 - When a box runs out: merge whatever builds and passes selftest, move the rest to "open items".
+- A dropped feature makes --ui-check print "<x>: SKIPPED (cut)"; verifier accepts SKIPPED only if listed in open items.
 - t6 drop order if late: completion popup -> hover popover -> find-bar restyle (keep diagnostics, definition, palettes, chrome).
 
 ## Done check coverage
