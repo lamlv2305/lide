@@ -14,6 +14,10 @@ func trace(_ label: String, since: Date? = nil) {
 
 if args.contains("--selftest") { selfTest(); exit(0) }
 if let i = args.firstIndex(of: "--lsp-check"), i + 1 < args.count { lspCheck(args[i + 1]) }
+if let i = args.firstIndex(of: "--bench-open"), i + 1 < args.count {
+    Bench.open(args[i + 1], png: args.firstIndex(of: "--png").flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil })
+}
+if let i = args.firstIndex(of: "--bench-edit"), i + 1 < args.count { Bench.edit(args[i + 1]) }
 
 let app = NSApplication.shared
 let appDelegate = AppDelegate()

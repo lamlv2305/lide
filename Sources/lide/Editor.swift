@@ -77,6 +77,7 @@ final class Doc: NSObject, NSTextStorageDelegate {
     var marks = LineMarks()
     var gutter: Gutter?
     var placed = false // shown at least once
+    var loaded = true // false while the rest of a big file is still streaming in
     var editedAt = Date() // for --trace
     var barsLatency = -1.0 // seconds from the last edit to its bars, for tests
 
@@ -356,7 +357,7 @@ final class EditorArea: NSObject, NSTextViewDelegate {
         show(d)
         trace("  show", since: t2)
         paint(d)
-        LSPHub.shared.attach(d)
+        if !Bench.active { LSPHub.shared.attach(d) }
         loadBase(d)
     }
 
