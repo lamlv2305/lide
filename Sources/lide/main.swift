@@ -361,7 +361,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         a.addButton(withTitle: "Trust Folder")
         a.addButton(withTitle: "Stay in Restricted Mode")
         guard a.runModal() == .alertFirstButtonReturn else { return }
-        if !LSPHub.trust(root) { alert("Can't trust this folder (the home folder, \"/\" and non-folders are refused).") }
+        if !LSPHub.trust(root) { alert("Can't trust this folder. lide refuses \"/\", your home folder and its parents, top-level folders like /Volumes, /tmp and /opt, a whole disk (/Volumes/<disk>), and ~/Downloads, ~/Desktop and ~/Documents themselves. Open a project folder inside them instead.") }
     }
 
     /// Editor section of the command palette. Hints match the key handling in EditorUI.
