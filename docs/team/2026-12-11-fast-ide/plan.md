@@ -63,4 +63,4 @@ Spec: spec.md. Brief: context.md. Size L, run as 3 batches, every merge leaves a
 - [x] t9 render hardening + warnings (verifier findings) - merged dc68f26
 - [x] r1/r2/r3 reviewer fixes - merged 90cdf2a
 - [x] reviewer: SHIP (re-review at 0f8d401); nits A/C/D fixed in r4 - merged 72390fd
-Status: DONE (open items: live-window check 9 for human; Rust/TS LSP unverified; app bundle rebuild needs human because PID 49262 runs from build/lide.app)
+Status: VERIFYING (round 2: find/replace regression, live check 9, dead code, re-verify at HEAD)

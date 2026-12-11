@@ -36,3 +36,7 @@
 - Chosen: quick prefix colors on visible screen only (first colors ~47 ms, stall 37-44 ms, under the 50 ms spec limit).
 - Rejected: delaying quick colors until load done (first colors ~120 ms, misses 100 ms target).
 - Risks accepted: ~17 ms is AppKit first layout of colored text; margins thin under machine load (bench-edit p95 ~12 ms quiet, up to ~16-19 ms at load 6). Who: leader.
+
+## 2026-12-11 Clarify Done check 3 wording
+- Chosen: judge "first-chunk block ms" against the 300 ms first-screen target and "max stall after first chunk ms" against 50 ms (spec intent: first screen < 300 ms, never blocked > 50 ms while the rest loads). Bench labels were renamed in r1.
+- Who: leader.

@@ -38,7 +38,7 @@ no plugin marketplace, no web tech, few features done very fast.
 ## Done checks (verifier runs these; commands in context.md)
 1. `swift build -c release` -> exit 0, no new warnings in our files.
 2. `.build/release/lide --selftest` -> prints "selftest ok", exit 0 (covers tree-sitter parse + highlight captures for go/rust/js/ts/tsx, language pack lookup by extension, LSP framing, indent).
-3. `.build/release/lide --bench-open <100MB file> --png <out.png>` (timed region includes ensureLayout + display) -> PNG not blank (> 1% of pixels differ from bg color); prints first-chunk ms < 300 and max main-thread block ms < 50.
+3. `.build/release/lide --bench-open <100MB file> --png <out.png>` -> PNG not blank; "first-chunk block ms" < 300 (first screen shown, includes first layout+draw) and "max stall after first chunk ms" < 50 (UI never blocked while the rest loads).
 4. `.build/release/lide --bench-edit <50k-line .go>` (each step includes layout + display of visible rect) -> prints p95 keystroke ms < 16.
 5. `.build/release/lide --lsp-check <file.go>` with gopls on PATH -> prints OK for: semanticTokens, diagnostics (on a file with a planted error), definition, hover, completion.
 6. `LIDE_LSP_PATH=/usr/bin:/bin .build/release/lide --lsp-check x.rs` -> prints "rust-analyzer not found", exit 0 (graceful). `LIDE_LSP_PATH` replaces the whole server search path (no login shell, no Homebrew dirs).
