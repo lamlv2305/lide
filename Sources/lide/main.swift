@@ -85,6 +85,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         editor.gitState = { [weak self] url in self?.git.state(url, isDir: false) }
         editor.onSaved = { [weak self] in self?.git.refresh() }
         editor.onStatus = { [weak self] in self?.rootView.status.info = $0 }
+        rootView.status.onTrust = { [weak self] in self?.trustWorkspace() }
+        NotificationCenter.default.addObserver(forName: LSPHub.trustDidChange, object: nil, queue: .main) { [weak self] _ in self?.editor.emitStatus() }
         setupEditorCommands()
         git.onChange = { [weak self] in
             self?.tree.refresh(); self?.editor.updateTabs(); self?.editor.reloadBases()
@@ -124,7 +126,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             Timer.scheduledTimer(withTimeInterval: 1.5, repeats: false) { _ in
                 if args.contains("--settings") { self.settings.show() }
                 let n = args.contains("--settings") ? self.settings.windowNumber : self.window.windowNumber
-                try? "\(n)".write(toFile: "/tmp/lide-snap", atomically: true, encoding: .utf8)
+                try? "\(n)".write(toFile: (NSTemporaryDirectory() as NSString).appendingPathComponent("lide-snap"), atomically: true, encoding: .utf8)
             }
             Timer.scheduledTimer(withTimeInterval: 4, repeats: false) { _ in exit(0) }
         }
@@ -132,7 +134,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         if args.contains("--edit-check") { Timer.scheduledTimer(withTimeInterval: 0, repeats: false) { _ in self.editCheck() } } // a timer, so spins can still drain the main queue
     }
 
-    /// lide <repo>/main.go --search-check: both search panels through the real app. Writes window ids to /tmp/lide-search-check for screenshots.
+    /// lide <repo>/main.go --search-check: both search panels through the real app. Writes window ids to NSTemporaryDirectory()/lide-search-check for screenshots.
     func searchCheck() {
         func spin(_ s: Double) { RunLoop.main.run(until: Date() + s) }
         func check(_ ok: Bool, _ what: String) { if !ok { print("FAIL: \(what)"); exit(1) } }
@@ -163,7 +165,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         search.field.stringValue = "func"
         search.queryChanged()
         spin(1)
-        try? "\(window.windowNumber) \(window.childWindows?.first?.windowNumber ?? 0)".write(toFile: "/tmp/lide-search-check", atomically: true, encoding: .utf8)
+        try? "\(window.windowNumber) \(window.childWindows?.first?.windowNumber ?? 0)".write(toFile: (NSTemporaryDirectory() as NSString).appendingPathComponent("lide-search-check"), atomically: true, encoding: .utf8)
         spin(2.5)
         // tab right-click actions (main.go, notes.md open; both clean)
         check(editor.docs.count == 2, "two tabs open")
@@ -346,10 +348,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         FileIndex.shared.refresh(root) { [weak self] in if self?.palettes.isOpen == true { apply(self?.palettes.panel.query ?? "") } }
     }
 
+    /// Status bar click and "Workspace: Trust Folder". Asks first: language servers run project code.
+    /// ponytail: switch to editor.trustWorkspace() when it lands (same alert + LSPHub.trust).
+    func trustWorkspace() {
+        guard let root = search.root else { return }
+        let a = NSAlert()
+        a.messageText = "Trust the authors of \"\(root.lastPathComponent)\"?"
+        a.informativeText = "Language servers (gopls, rust-analyzer, typescript-language-server) run code from this folder: build scripts, plugins and node_modules. Trust it only if you trust where it came from. Highlighting works without trust."
+        a.addButton(withTitle: "Trust Folder")
+        a.addButton(withTitle: "Stay in Restricted Mode")
+        guard a.runModal() == .alertFirstButtonReturn else { return }
+        if !LSPHub.trust(root) { alert("Can't trust this folder (the home folder, \"/\" and non-folders are refused).") }
+    }
+
     /// Editor section of the command palette. Hints match the key handling in EditorUI.
     func setupEditorCommands() {
         let e = editor
         extraCommands = [
+            ("Workspace: Trust Folder", "", { [weak self] in self?.trustWorkspace() }),
             ("Editor: Find", "⌘F", { e.showFind() }),
             ("Editor: Find Next", "⌘G", { e.findNext() }),
             ("Editor: Find Previous", "⇧⌘G", { e.findPrevious() }),
