@@ -149,7 +149,7 @@ final class SearchPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate, N
         table.rowHeight = 20
         table.target = self
         table.doubleAction = #selector(pickClicked)
-        let sc = NSScrollView()
+        let sc = OverlayScrollView()
         sc.documentView = table
         sc.hasVerticalScroller = true
         sc.drawsBackground = false

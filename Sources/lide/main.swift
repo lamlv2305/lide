@@ -42,6 +42,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     let editor = EditorArea()
     let git = GitStatus()
     let search = SearchPanel()
+    let settings = SettingsWindow()
 
     func applicationDidFinishLaunching(_ n: Notification) {
         trace("didFinishLaunching")
@@ -66,6 +67,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
         tree.onOpen = { [weak self] url in self?.editor.open(url) }
         tree.git = git
+        settings.onChange = { [weak self] in self?.editor.applyFont(); self?.tree.refresh() }
         search.onPick = { [weak self] url, hit in
             guard let self else { return }
             self.editor.open(url)
@@ -97,6 +99,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
         trace("file visible")
         DispatchQueue.main.async { LSPHub.shared.resolvePath(); self.git.refresh() } // after the window and file are up
+        if args.contains("--snap") { // tests: write the window number for a screenshot, then quit
+            Timer.scheduledTimer(withTimeInterval: 1.5, repeats: false) { _ in
+                if args.contains("--settings") { self.settings.show() }
+                let n = args.contains("--settings") ? self.settings.windowNumber : self.window.windowNumber
+                try? "\(n)".write(toFile: "/tmp/lide-snap", atomically: true, encoding: .utf8)
+            }
+            Timer.scheduledTimer(withTimeInterval: 4, repeats: false) { _ in exit(0) }
+        }
         if args.contains("--search-check") { Timer.scheduledTimer(withTimeInterval: 0, repeats: false) { _ in self.searchCheck() } }
         if args.contains("--edit-check") { Timer.scheduledTimer(withTimeInterval: 0, repeats: false) { _ in self.editCheck() } } // a timer, so spins can still drain the main queue
     }
@@ -134,6 +144,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         spin(1)
         try? "\(window.windowNumber) \(window.childWindows?.first?.windowNumber ?? 0)".write(toFile: "/tmp/lide-search-check", atomically: true, encoding: .utf8)
         spin(2.5)
+        // tab right-click actions (main.go, notes.md open; both clean)
+        check(editor.docs.count == 2, "two tabs open")
+        editor.closeTabs(.right, of: editor.docs[0])
+        check(editor.docs.map { $0.url.lastPathComponent } == ["main.go"], "close to the right")
+        editor.open(URL(fileURLWithPath: (editor.docs[0].url.deletingLastPathComponent().path as NSString).appendingPathComponent("docs/notes.md")))
+        editor.closeTabs(.others, of: editor.docs[1])
+        check(editor.docs.map { $0.url.lastPathComponent } == ["notes.md"], "close others")
+        editor.open(editor.docs[0].url.deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("main.go"))
+        editor.closeTabs(.all, of: editor.docs[0])
+        check(editor.docs.isEmpty && editor.current == nil, "close all")
         print("search-check ok")
         exit(0)
     }
@@ -144,6 +164,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         func check(_ ok: Bool, _ what: String) { if !ok { print("FAIL: \(what)"); exit(1) } }
         guard let d = editor.current else { check(false, "no open doc"); return }
         let clip = d.scroll.contentView
+        check(d.scroll.scrollerStyle == .overlay && d.scroll.horizontalScroller?.scrollerStyle == .overlay, "overlay scrollbars")
         check(clip.bounds.origin.x == -clip.contentInsets.left, "text not hidden under the gutter (clip x \(clip.bounds.origin.x), inset \(clip.contentInsets.left))")
         for _ in 0..<100 where d.tokens.isEmpty { spin(0.1) } // let gopls answer
         check(!d.tokens.isEmpty, "LSP tokens after open")
@@ -235,6 +256,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         lm.enumerateLineFragments(forGlyphRange: glyphs) { _, _, _, _, _ in fragments += 1 }
         check(fragments == 1, "first line not wrapped, got \(fragments) line fragments")
         check(d.textView.textLayoutManager == nil && lm.allowsNonContiguousLayout, "TextKit 1, non-contiguous")
+        // tab size 8: lines stay one row (width is re-measured) and text stays clear of the gutter
+        Prefs.tabSize = 8
+        editor.applyFont()
+        var frags8 = 0
+        lm.enumerateLineFragments(forGlyphRange: lm.glyphRange(forCharacterRange: (d.textView.string as NSString).lineRange(for: NSRange(location: 0, length: 0)), actualCharacterRange: nil)) { _, _, _, _, _ in frags8 += 1 }
+        check(frags8 == 1, "first line one row at tab size 8, got \(frags8)")
+        checkEdge("at tab size 8")
+        UserDefaults.standard.removeObject(forKey: "tabSize")
+        editor.applyFont()
         print("edit-check ok")
         exit(0)
     }
@@ -278,6 +308,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         guard let t = (sender.representedObject as? String).flatMap(IconTheme.init) else { return }
         Icons.theme = t
         tree.refresh()
+        settings.reload()
     }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
@@ -314,7 +345,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private func setFont(_ f: NSFont) {
         Prefs.font = f
         editor.applyFont()
+        settings.reload()
     }
+
+    @objc func showSettings(_ sender: Any?) { settings.show() }
     @objc func prevTab(_ sender: Any?) { editor.cycle(-1) }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool { editor.confirmCloseAll() }
@@ -341,6 +375,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
         let find = #selector(NSResponder.performTextFinderAction(_:))
         sub("lide", [
+            item("Settings…", #selector(showSettings(_:)), ","),
+            .separator(),
             item("Hide lide", #selector(NSApplication.hide(_:)), "h"),
             .separator(),
             item("Quit lide", #selector(NSApplication.terminate(_:)), "q"),

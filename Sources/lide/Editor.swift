@@ -1,7 +1,7 @@
 import AppKit
 
 enum Lang {
-    case go, js, jsx, ts, tsx, md
+    case go, js, jsx, ts, tsx, md, json, yaml
 
     init?(_ url: URL) {
         switch url.pathExtension.lowercased() {
@@ -11,6 +11,8 @@ enum Lang {
         case "ts", "mts", "cts": self = .ts
         case "tsx": self = .tsx
         case "md", "markdown": self = .md
+        case "json", "jsonc": self = .json
+        case "yaml", "yml": self = .yaml
         default: return nil
         }
     }
@@ -23,14 +25,16 @@ enum Lang {
         case .ts: "typescript"
         case .tsx: "typescriptreact"
         case .md: "markdown"
+        case .json: "json"
+        case .yaml: "yaml"
         }
     }
 
     var server: (cmd: String, args: [String])? {
         switch self {
         case .go: ("gopls", [])
-        case .md: nil
-        default: ("typescript-language-server", ["--stdio"])
+        case .md, .json, .yaml: nil
+        case .js, .jsx, .ts, .tsx: ("typescript-language-server", ["--stdio"])
         }
     }
 }
@@ -157,15 +161,16 @@ final class Doc: NSObject, NSTextStorageDelegate {
         lang = Lang(url)
         // TextKit 1 with non-contiguous layout: TextKit 2 took 18 s to insert a line at the top of an 11 MB file
         // and 13 s to scroll to its end; TextKit 1 takes under 30 ms for both.
-        scroll = NSScrollView()
+        scroll = OverlayScrollView()
         scroll.hasVerticalScroller = true
-        textView = NSTextView(usingTextLayoutManager: false)
+        textView = EditorTextView(usingTextLayoutManager: false)
         textView.layoutManager?.allowsNonContiguousLayout = true
         textView.isVerticallyResizable = true
         textView.minSize = .zero
         textView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
         scroll.documentView = textView
         super.init()
+        (textView as? EditorTextView)?.doc = self
         let g = Gutter(doc: self)
         gutter = g
         scroll.hasVerticalRuler = true
@@ -203,17 +208,27 @@ final class Doc: NSObject, NSTextStorageDelegate {
         NotificationCenter.default.addObserver(self, selector: #selector(scrolled), name: NSView.boundsDidChangeNotification, object: scroll.contentView)
 
         tv.string = text
-        widestLine = Doc.widestLine(text as NSString, in: NSRange(location: 0, length: (text as NSString).length))
+        widthTab = Prefs.tabSize
+        widestLine = Doc.widestLine(text as NSString, in: NSRange(location: 0, length: (text as NSString).length), tab: widthTab)
         applyFont()
         tv.textStorage!.delegate = self
     }
 
     func applyFont() {
         let font = Prefs.font
-        let lineHeight = (font.pointSize * 1.5).rounded()
+        let lineHeight = (font.pointSize * Prefs.lineHeight).rounded()
+        charWidth = ("m" as NSString).size(withAttributes: [.font: font]).width
+        if widthTab != Prefs.tabSize { // tab width changes line widths
+            widthTab = Prefs.tabSize
+            let ns = textView.string as NSString
+            widestLine = Doc.widestLine(ns, in: NSRange(location: 0, length: ns.length), tab: widthTab)
+        }
+        let det = Prefs.detectIndentation ? Indent.detect(textView.string as NSString, tab: Prefs.tabSize) : nil
+        usesTabs = det?.tabs ?? !Prefs.insertSpaces
+        indentStep = usesTabs ? Prefs.tabSize : det?.step ?? Prefs.tabSize
         let para = NSMutableParagraphStyle()
         para.tabStops = []
-        para.defaultTabInterval = 4 * ("m" as NSString).size(withAttributes: [.font: font]).width
+        para.defaultTabInterval = CGFloat(Prefs.tabSize) * charWidth
         para.minimumLineHeight = lineHeight
         para.maximumLineHeight = lineHeight
         // center glyphs in the taller line, like VS Code
@@ -224,10 +239,16 @@ final class Doc: NSObject, NSTextStorageDelegate {
         let ts = textView.textStorage!
         ts.addAttributes(attrs, range: NSRange(location: 0, length: ts.length))
         if let gutter { gutter.updateThickness(); gutter.needsDisplay = true } else { fitWidth() }
+        textView.needsDisplay = true // guides
     }
 
-    /// Widest line in columns: tab counts 4, non-ASCII 2 (wide enough for CJK).
-    static func widestLine(_ s: NSString, in range: NSRange) -> Int {
+    var charWidth: CGFloat = 7
+    var usesTabs = true
+    var indentStep = 4 // columns per indent level, for guides and the Tab key
+    private var widthTab = 0 // tab size widestLine was measured with
+
+    /// Widest line in columns: tab jumps to the next stop, non-ASCII counts 2 (wide enough for CJK).
+    static func widestLine(_ s: NSString, in range: NSRange, tab: Int) -> Int {
         var widest = 0, cur = 0
         let n = range.length
         var buf = [unichar](repeating: 0, count: min(n, 65536))
@@ -238,7 +259,7 @@ final class Doc: NSObject, NSTextStorageDelegate {
             for i in 0..<len {
                 switch buf[i] {
                 case 10: widest = max(widest, cur); cur = 0
-                case 9: cur += 4
+                case 9: cur += tab - cur % tab
                 case 0..<0x80: cur += 1
                 default: cur += 2
                 }
@@ -268,7 +289,7 @@ final class Doc: NSObject, NSTextStorageDelegate {
         guard mask.contains(.editedCharacters) else { return }
         updateStarts(ts.string as NSString, range, delta)
         // grow the view if the edited lines got wider (never shrinks; ponytail: fine for an editor session)
-        let w = Doc.widestLine(ts.string as NSString, in: (ts.string as NSString).lineRange(for: range))
+        let w = Doc.widestLine(ts.string as NSString, in: (ts.string as NSString).lineRange(for: range), tab: widthTab)
         if w > widestLine { widestLine = w; DispatchQueue.main.async { self.fitWidth() } }
         let start = range.location, oldEnd = NSMaxRange(range) - delta
         tokens = tokens.compactMap { r, t in
@@ -443,6 +464,7 @@ final class EditorArea: NSObject, NSTextViewDelegate {
         d.editedAt = Date()
         if !d.dirty { d.dirty = true; updateTabs() }
         d.gutter?.needsDisplay = true
+        if Prefs.indentGuides { d.textView.setNeedsDisplay(d.textView.visibleRect) } // guides on nearby blank lines depend on this line
         let length = (d.textView.string as NSString).length
         if length <= 100_000 { diffMarks(d) } // cheap: diff now (off main), no wait
         d.pending?.cancel()
@@ -461,6 +483,12 @@ final class EditorArea: NSObject, NSTextViewDelegate {
 
     // Enter keeps the indent of the current line.
     func textView(_ tv: NSTextView, doCommandBy sel: Selector) -> Bool {
+        if sel == #selector(NSResponder.insertTab(_:)), let d = doc(tv), !d.usesTabs { // spaces up to the next indent stop
+            let s = tv.string as NSString, r = tv.selectedRange()
+            let col = Indent.column(s, from: s.lineRange(for: NSRange(location: r.location, length: 0)).location, to: r.location, tab: Prefs.tabSize)
+            tv.insertText(String(repeating: " ", count: d.indentStep - col % d.indentStep), replacementRange: r)
+            return true
+        }
         guard sel == #selector(NSResponder.insertNewline(_:)) else { return false }
         let s = tv.string as NSString
         let r = tv.selectedRange()
@@ -487,6 +515,8 @@ final class EditorArea: NSObject, NSTextViewDelegate {
             title.attributedTitle = NSAttributedString(string: (d.dirty ? "● " : "") + name,
                                                        attributes: [.font: font, .foregroundColor: gitState(d.url)?.color ?? NSColor.labelColor])
             let tab = NSStackView(views: [title, close])
+            let menu = tabMenu(d)
+            for v in [title, close, tab] as [NSView] { v.menu = menu } // right-click
             tab.spacing = 4
             tab.edgeInsets = NSEdgeInsets(top: 4, left: 10, bottom: 4, right: 6)
             tab.wantsLayer = true
@@ -494,6 +524,38 @@ final class EditorArea: NSObject, NSTextViewDelegate {
             tab.layer?.backgroundColor = d === current ? NSColor.controlAccentColor.withAlphaComponent(0.18).cgColor : nil
             tabBar.addArrangedSubview(tab)
         }
+    }
+
+    enum CloseWhich: Int { case this, others, right, all }
+
+    private func tabMenu(_ d: Doc) -> NSMenu {
+        let m = NSMenu()
+        for (title, which) in [("Close", CloseWhich.this), ("Close Others", .others), ("Close to the Right", .right), ("Close All", .all)] {
+            let item = NSMenuItem(title: title, action: #selector(tabMenuPicked(_:)), keyEquivalent: "")
+            item.target = self
+            item.tag = which.rawValue
+            item.representedObject = d
+            m.addItem(item)
+        }
+        return m
+    }
+
+    @objc private func tabMenuPicked(_ item: NSMenuItem) {
+        guard let d = item.representedObject as? Doc, let which = CloseWhich(rawValue: item.tag) else { return }
+        closeTabs(which, of: d)
+    }
+
+    /// Unsaved tabs still ask; Cancel stops closing the rest.
+    func closeTabs(_ which: CloseWhich, of d: Doc) {
+        guard let i = docs.firstIndex(where: { $0 === d }) else { return }
+        let list: [Doc]
+        switch which {
+        case .this: list = [d]
+        case .others: list = docs.filter { $0 !== d }
+        case .right: list = Array(docs[(i + 1)...])
+        case .all: list = docs
+        }
+        for x in list where !close(x) { return }
     }
 
     @objc private func tabClicked(_ b: NSButton) { show(docs[b.tag]) }
@@ -524,7 +586,8 @@ final class EditorArea: NSObject, NSTextViewDelegate {
     func applyFont() { docs.forEach { $0.applyFont() } }
     func closeCurrent() { if let c = current { close(c) } }
 
-    private func close(_ d: Doc) {
+    @discardableResult
+    private func close(_ d: Doc) -> Bool {
         if d.dirty {
             let a = NSAlert()
             a.messageText = "Save changes to \(d.url.lastPathComponent)?"
@@ -532,20 +595,21 @@ final class EditorArea: NSObject, NSTextViewDelegate {
             a.addButton(withTitle: "Cancel")
             a.addButton(withTitle: "Don't Save")
             switch a.runModal() {
-            case .alertFirstButtonReturn: if !save(d) { return }
-            case .alertSecondButtonReturn: return
+            case .alertFirstButtonReturn: if !save(d) { return false }
+            case .alertSecondButtonReturn: return false
             default: break
             }
         }
-        guard let i = docs.firstIndex(where: { $0 === d }) else { return }
+        guard let i = docs.firstIndex(where: { $0 === d }) else { return true }
         LSPHub.shared.closed(d)
         docs.remove(at: i)
         if d === current {
             current = nil
             host.subviews.forEach { $0.removeFromSuperview() }
-            if !docs.isEmpty { show(docs[min(i, docs.count - 1)]); return }
+            if !docs.isEmpty { show(docs[min(i, docs.count - 1)]); return true }
         }
         updateTabs()
+        return true
     }
 
     /// Returns false if the user cancelled.

@@ -79,11 +79,31 @@ enum Highlighter {
         Rule(#"^```[\s\S]*?^```"#, Theme.string, lines: true),
     ]
 
+    // JSON (jsonc comments allowed). Key rule last: later rules win.
+    static let json: [Rule] = [
+        num,
+        Rule(#"\b(?:true|false|null)\b"#, Theme.constant),
+        jsText,
+        Rule(#"("(?:\\.|[^"\\\n])*")\s*:"#, Theme.variable),
+    ]
+
+    // YAML: "#" starts a comment only at line start or after a space; keys colored last.
+    static let yaml: [Rule] = [
+        num,
+        Rule(#"(?<=:\s|-\s|^)\s*(?:true|false|null|yes|no|on|off|~)\s*$"#, Theme.constant, lines: true),
+        Rule(#"[&*][\w-]+"#, Theme.type), // anchors and aliases
+        Rule(#"^(?:---|\.\.\.)\s*$"#, Theme.keyword, lines: true),
+        Rule(#"((?:^|(?<=\s))#[^\n]*)|("(?:\\.|[^"\\\n])*"|'(?:''|[^'\n])*')"#, Theme.comment, Theme.string, lines: true),
+        Rule(#"^[ \t]*(?:-[ \t]+)?("[^"\n]*"|'[^'\n]*'|[^\s#'"][^:#\n]*?)[ \t]*:(?=\s|$)"#, Theme.variable, lines: true),
+    ]
+
     static func spans(_ s: String, _ lang: Lang) -> [(NSRange, NSColor)] {
         let rules: [Rule] = switch lang {
         case .go: go
         case .md: md
-        default: js
+        case .json: json
+        case .yaml: yaml
+        case .js, .jsx, .ts, .tsx: js
         }
         let full = NSRange(location: 0, length: (s as NSString).length)
         var out: [(NSRange, NSColor)] = []
@@ -164,6 +184,38 @@ func selfTest() {
     precondition(mk == LineMarks(added: [1, 7], modified: [5], deleted: [10]), "marks shift down: \(mk)")
     mk.edit(lines: 5..<7, becomes: 0) // lines 5 and 6 removed
     precondition(mk == LineMarks(added: [1, 5], modified: [], deleted: [8]), "marks shift up: \(mk)")
+    // JSON / YAML colors: the last span covering a spot wins, like paint()
+    func color(_ text: String, _ lang: Lang, at needle: String) -> NSColor? {
+        let loc = (text as NSString).range(of: needle).location
+        return Highlighter.spans(text, lang).last { NSLocationInRange(loc, $0.0) }?.1
+    }
+    let j = #"{"a": "b: c", "n": 12, "t": true, "u": "http://x"}"#
+    precondition(color(j, .json, at: "a\"") == Theme.variable, "json key")
+    precondition(color(j, .json, at: "b: c") == Theme.string, "json value with colon stays string")
+    precondition(color(j, .json, at: "12") == Theme.number && color(j, .json, at: "true") == Theme.constant, "json num/const")
+    precondition(color(j, .json, at: "//x") == Theme.string, "json url is not a comment")
+    let y = "url: http://x\nmsg: \"a # b\"\nx: a#b\n- name: v\n\"q k\": 1\n# note: c\nk: v # c\nflag: true\n"
+    precondition(color(y, .yaml, at: "url") == Theme.variable, "yaml key")
+    precondition(color(y, .yaml, at: "http") != Theme.variable, "yaml value is not a key")
+    precondition(color(y, .yaml, at: "# b") == Theme.string, "yaml # inside string")
+    precondition(color(y, .yaml, at: "#b") == nil, "yaml a#b is not a comment")
+    precondition(color(y, .yaml, at: "name") == Theme.variable, "yaml list key")
+    precondition(color(y, .yaml, at: "q k") == Theme.variable, "yaml quoted key")
+    precondition(color(y, .yaml, at: "note") == Theme.comment, "yaml comment line")
+    precondition(color(y, .yaml, at: "# c") == Theme.comment, "yaml trailing comment")
+    precondition(color(y, .yaml, at: "true") == Theme.constant, "yaml bool")
+    // indentation
+    let tabs = "func f() {\n\tif x {\n\t\ty()\n\n\t}\n}\n" as NSString
+    precondition(Indent.detect(tabs, tab: 4)! == (true, 4), "detect tabs")
+    precondition(Indent.detect("a:\n  b:\n    c: 1\n  d: 2\n" as NSString, tab: 4)! == (false, 2), "detect 2 spaces")
+    precondition(Indent.detect("class A {\n    f() {\n        /**\n         * doc\n         */\n        x()\n    }\n}\n" as NSString, tab: 4)! == (false, 4), "detect 4 spaces despite * comment")
+    precondition(Indent.detect("a\nb\n" as NSString, tab: 4) == nil, "nothing indented")
+    let lines = (tabs as String).split(separator: "\n", omittingEmptySubsequences: false).map { l -> Int? in
+        let s = String(l) as NSString
+        return Indent.columns(s, line: NSRange(location: 0, length: s.length), tab: 4)
+    }
+    precondition(Indent.fill(lines) == [0, 4, 8, 8, 4, 0, 0], "blank line inside block keeps its guides: \(Indent.fill(lines))")
+    precondition(Indent.column(" \tx" as NSString, from: 0, to: 2, tab: 4) == 4, "tab jumps to stop")
     // line starts kept in place match a full rescan
     let doc = Doc(url: URL(fileURLWithPath: "/tmp/x.go"), text: "a\nbb\n\nccc\n")
     _ = doc.starts

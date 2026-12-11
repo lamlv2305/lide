@@ -25,7 +25,7 @@ final class TreeCell: NSTableCellView {
 
 final class FileTree: NSObject, NSOutlineViewDataSource, NSOutlineViewDelegate {
     let outline = NSOutlineView()
-    let scroll = NSScrollView()
+    let scroll: NSScrollView = OverlayScrollView()
     var root: Node?
     var git: GitStatus?
     var onOpen: (URL) -> Void = { _ in }

@@ -15,6 +15,12 @@ struct LineMarks: Equatable {
     }
 }
 
+/// VS Code style scrollbars: thin, no track, shown only while scrolling, whatever the macOS setting says.
+final class OverlayScrollView: NSScrollView {
+    override var scrollerStyle: NSScroller.Style { get { .overlay } set {} }
+    override var scrollerKnobStyle: NSScroller.KnobStyle { get { .light } set {} }
+}
+
 /// Line numbers plus VS Code style change bars, drawn left of the editor.
 final class Gutter: NSRulerView {
     weak var doc: Doc?
