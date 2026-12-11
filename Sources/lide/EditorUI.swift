@@ -20,6 +20,7 @@ final class EditorUIState {
     // find
     var matches: [NSRange] = []
     var findToken = 0
+    var replacing = false // a Replace All is being built
     var stepToken = 0 // latest background Find Next in a window (large file or list not ready)
     var findPainted = NSRange(location: 0, length: 0)
     var findWork: DispatchWorkItem?
@@ -423,23 +424,35 @@ extension EditorArea {
     }
 
     /// Every match at once, as ONE edit from the first match to the last: one undo step, one change for LSP and tree-sitter.
-    @discardableResult
-    func replaceAll() -> Int {
-        guard canReplace, let d = current, let re = FindEngine.regex(findBar.options) else { return 0 }
-        let ns = d.ns, s = ns as String
-        var out = "", n = 0, start = 0, end = 0
-        re.enumerateMatches(in: s, options: [], range: NSRange(location: 0, length: ns.length)) { m, _, _ in
-            guard let m, m.range.length > 0 else { return }
-            if n == 0 { start = m.range.location; end = start }
-            out += ns.substring(with: NSRange(location: end, length: m.range.location - end)) + replacementText(re, m, s)
-            end = NSMaxRange(m.range)
-            n += 1
+    /// The new text is built off main on a snapshot (a regex can be slow); it is applied only if the doc did not change meanwhile.
+    func replaceAll(done: ((Int) -> Void)? = nil) {
+        guard canReplace, !ui.replacing, let d = current, let re = FindEngine.regex(findBar.options) else { done?(0); return }
+        ui.replacing = true
+        let snap = d.ns.copy() as! NSString, mark = d.edits
+        let t = findBar.replacement, template = findBar.options.regex ? t : NSRegularExpression.escapedTemplate(for: t)
+        DispatchQueue.global(qos: .userInitiated).async { [weak self, weak d] in
+            let s = snap as String
+            var out = "", n = 0, start = 0, end = 0
+            re.enumerateMatches(in: s, options: [], range: NSRange(location: 0, length: snap.length)) { m, _, _ in
+                guard let m, m.range.length > 0 else { return }
+                if n == 0 { start = m.range.location; end = start }
+                out += snap.substring(with: NSRange(location: end, length: m.range.location - end)) + re.replacementString(for: m, in: s, offset: 0, template: template)
+                end = NSMaxRange(m.range)
+                n += 1
+            }
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.ui.replacing = false
+                guard let d else { done?(0); return }
+                guard d.edits == mark else { alert("\(d.url.lastPathComponent) changed while Replace All was running. Nothing was replaced; run it again."); done?(0); return }
+                if n > 0 {
+                    d.textView.insertText(out, replacementRange: NSRange(location: start, length: end - start))
+                    d.textView.setSelectedRange(NSRange(location: start, length: 0))
+                    d.textView.scrollRangeToVisible(NSRange(location: start, length: 0))
+                }
+                done?(n)
+            }
         }
-        guard n > 0 else { return 0 }
-        d.textView.insertText(out, replacementRange: NSRange(location: start, length: end - start))
-        d.textView.setSelectedRange(NSRange(location: start, length: 0))
-        d.textView.scrollRangeToVisible(NSRange(location: start, length: 0))
-        return n
     }
 
     func findNext() { step(forward: true) }
@@ -867,7 +880,9 @@ func runUICheck(path: String) -> Int32 {
     area.findBar.set(query: plan.name)
     area.findBar.setReplacement(plan.name + "R")
     let want = before.replacingOccurrences(of: plan.name, with: plan.name + "R")
-    let n = area.replaceAll()
+    var n = -1
+    area.replaceAll { n = $0 }
+    _ = wait(10) { n >= 0 }
     report("replace", n >= 2 && (d.ns as String) == want, "\(n) replaced, text matches a plain replace: \((d.ns as String) == want)")
     area.closeFind()
 
@@ -956,6 +971,7 @@ func editorUISelfTest() {
     diskSelfTest()
     reviewSelfTest()
     replaceSelfTest()
+    scrollSelfTest()
     trustStatusSelfTest()
     print("editor ui selftest ok")
 }
@@ -1219,6 +1235,12 @@ func replaceSelfTest() {
     spin(10) { d.syntax.ts != nil }
     precondition(d.syntax.ts != nil, "first parse")
     func caps(_ t: TSDoc, _ s: NSString) -> String { t.highlight(NSRange(location: 0, length: s.length)).map { "\($0.0.location),\($0.0.length),\($0.1)" }.joined(separator: ";") }
+    func replaceAllNow() -> Int {
+        var n = -1
+        area.replaceAll { n = $0 }
+        spin(10) { n >= 0 }
+        return n
+    }
     let shadow = LSPShadow(d.ns.copy() as! NSString, version: 1)
     d.editHook = { r, delta, t in precondition(shadow.applyEdit(edited: r, delta: delta, text: t) != nil, "shadow refused \(r) \(delta)") }
     func inSync(_ what: String) { precondition(shadow.text as String == d.ns as String, "LSP shadow == text after \(what)") }
@@ -1239,17 +1261,28 @@ func replaceSelfTest() {
     // (regex mode is a toggle button: set through the options the bar reports)
     area.findBar.setRegex(true)
     let before = d.ns as String
-    let n = area.replaceAll()
+    let n = replaceAllNow()
     precondition(n == 2 && (d.ns as String) == before.replacingOccurrences(of: "() int", with: "(x int) int"), "regex replace all with $1: \((d.ns as String).debugDescription)")
     inSync("replace all")
     let now = d.ns.copy() as! NSString
     precondition(caps(d.syntax.ts!, now) == caps(TSDoc(.go, text: now), now), "tree-sitter follows the replace")
+    // an edit while the replacement is being built: nothing is replaced, the user is told
+    area.findBar.set(query: "foo"); area.findBar.setReplacement("Q")
+    var told = ""
+    alertSink = { told = $0 }
+    var got = -1
+    area.replaceAll { got = $0 }
+    tv.insertText("!", replacementRange: NSRange(location: 0, length: 0)) // same run loop turn, before the answer lands
+    spin(10) { got >= 0 }
+    alertSink = nil
+    precondition(got == 0 && told.contains("changed while Replace All") && (d.ns as String).contains("foo") && !(d.ns as String).contains("Q"), "stale replace aborts: \(told)")
+    inSync("aborted replace")
     // a literal "$1" stays literal when regex is off
     area.findBar.setRegex(false)
     area.findBar.set(query: "bar")
     area.findBar.setReplacement("$1")
     spin(0.05) { false } // close the undo group of the edits before
-    _ = area.replaceAll()
+    _ = replaceAllNow()
     spin(0.05) { false }
     precondition((d.ns as String).hasSuffix("// $1 foo\n"), "no regex: the replacement is plain text")
     inSync("literal replace")
@@ -1265,5 +1298,48 @@ func replaceSelfTest() {
     area.open(dir.appendingPathComponent("bad.bin"))
     alertSink = nil
     area.findBar.set(query: "foo"); area.findBar.setReplacement("z")
-    precondition(area.current!.readOnlyReason != nil && !area.canReplace && area.replaceAll() == 0 && (area.current!.ns as String).contains("foo"), "read-only: replace is off")
+    precondition(area.current!.readOnlyReason != nil && !area.canReplace && replaceAllNow() == 0 && (area.current!.ns as String).contains("foo"), "read-only: replace is off")
+}
+
+/// The text must start right of the gutter whenever a doc is shown: the clip's origin is -inset (not 0, which hides the first column under the line numbers).
+func scrollSelfTest() {
+    func spin(_ secs: Double, until ok: () -> Bool) {
+        let end = Date(timeIntervalSinceNow: secs)
+        while !ok() && Date() < end { RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.01)) }
+    }
+    let wasActive = Bench.active
+    Bench.active = true
+    let dir = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("lide-scroll-\(getpid())")
+    try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { Bench.active = wasActive; try? FileManager.default.removeItem(at: dir) }
+    let area = EditorArea()
+    let win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 700), styleMask: [.titled], backing: .buffered, defer: false)
+    func make(_ name: String, _ s: String) -> URL { let u = dir.appendingPathComponent(name); try? s.write(to: u, atomically: true, encoding: .utf8); return u }
+    func atGutter(_ d: Doc, _ when: String) {
+        let clip = d.scroll.contentView
+        precondition(clip.contentInsets.left > 0 && clip.bounds.origin.x == -clip.contentInsets.left, "text starts right of the gutter \(when): clip x \(clip.bounds.origin.x), inset \(clip.contentInsets.left)")
+    }
+    // like the real app: the first file opens (from the command line) before the window has been laid out
+    let small = make("s.go", "package x\n\nfunc a() {}\n")
+    area.open(small)
+    var d = area.current!
+    win.contentView = area.view
+    win.contentView?.layoutSubtreeIfNeeded()
+    atGutter(d, "after layout")
+    spin(0.3) { false }
+    atGutter(d, "after a moment")
+    var big = ""
+    for i in 0..<60000 { big += "line \(i) of the file\n" } // more than a first chunk: streams in, the gutter grows
+    area.open(make("b.txt", big))
+    d = area.current!
+    atGutter(d, "streaming doc, right after open")
+    spin(20) { d.loaded }
+    atGutter(d, "after the load")
+    area.select(line: 50000, col: 0, len: 4)
+    spin(1) { false }
+    atGutter(d, "after a jump")
+    area.show(area.docs[0])
+    atGutter(area.docs[0], "after a tab switch")
+    area.show(d)
+    atGutter(d, "after switching back")
 }
