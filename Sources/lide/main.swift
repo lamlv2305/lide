@@ -249,7 +249,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         spin(0.3)
         let lastFunc = ns().range(of: "func", options: .backwards)
         if lastFunc.location != NSNotFound {
-            let c = d.textView.textStorage!.attribute(.foregroundColor, at: lastFunc.location, effectiveRange: nil) as? NSColor
+            let c = d.textView.layoutManager!.temporaryAttribute(.foregroundColor, atCharacterIndex: lastFunc.location, effectiveRange: nil) as? NSColor
             check(c == Theme.keyword, "keyword colored after scrolling to the end")
         }
         if d.lsp != nil { check(d.tokenRange.contains(ns().length - 2), "LSP tokens cover the end after scrolling") }

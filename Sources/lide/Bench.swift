@@ -21,6 +21,8 @@ final class StallMeter {
         }
     }
 
+    func reset() { lock.lock(); worst = 0; lock.unlock() }
+
     func stop() { lock.lock(); running = false; lock.unlock() }
 }
 
@@ -52,8 +54,9 @@ enum Bench {
         return rep
     }
 
-    static func spin(until done: () -> Bool) {
-        while !done() { RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.002)) }
+    static func spin(until done: () -> Bool, for secs: Double = .infinity) {
+        let end = Date(timeIntervalSinceNow: secs)
+        while !done() && Date() < end { RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.002)) }
     }
 
     static func open(_ path: String, png: String?) -> Never {
@@ -65,6 +68,7 @@ enum Bench {
         DispatchQueue.main.async { let t = now(); editor.open(URL(fileURLWithPath: tiny)); frame(editor.current!, w); warm = now() - t }
         spin { warm > 0 }
         let stall = StallMeter()
+        var firstStall = 0.0
         var first = 0.0, loaded = 0.0, doc: Doc?, shot: NSBitmapImageRep?
         let t0 = now()
         DispatchQueue.main.async {
@@ -72,17 +76,24 @@ enum Bench {
             doc = editor.current
             shot = frame(doc!, w)
             first = now() - t0
+            firstStall = first
         }
         spin { doc != nil && first > 0 }
+        spin(until: { false }, for: 0.03) // the ping queued behind the first chunk lands here, not in the slices below
+        stall.reset()
         spin { doc!.loaded }
+        loaded = now() - t0
         stall.stop()
+        Bench.spin(until: { false }, for: 0.4) // let the async paint land
+        shot = frame(doc!, w)
         if let png, let data = shot?.representation(using: .png, properties: [:]) { try? data.write(to: URL(fileURLWithPath: png)) }
         frame(doc!, w)
-        loaded = now() - t0
         print(String(format: "warmup ms: %.0f", warm))
         print(String(format: "first-chunk ms: %.0f", first))
         print(String(format: "load-done ms: %.0f", loaded))
-        print(String(format: "max main block ms: %.0f", stall.max))
+        print(String(format: "max main block ms: %.0f", firstStall))
+        print(String(format: "max main block after first chunk ms: %.0f", stall.max))
+        print("line starts match a full rescan: \(doc!.starts == lineStarts(doc!.textView.string))")
         print("chars: \(doc!.textView.textStorage!.length)")
         exit(0)
     }
