@@ -86,7 +86,7 @@ final class EditorTextView: NSTextView {
     override func drawBackground(in rect: NSRect) {
         super.drawBackground(in: rect)
         guard Prefs.indentGuides, let d = doc, let lm = layoutManager, let tc = textContainer else { return }
-        let ns = string as NSString
+        let ns = d.ns
         guard ns.length > 0 else { return }
         let o = textContainerOrigin
         let chars = lm.characterRange(forGlyphRange: lm.glyphRange(forBoundingRect: rect.offsetBy(dx: -o.x, dy: -o.y), in: tc), actualGlyphRange: nil)

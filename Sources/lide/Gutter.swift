@@ -62,7 +62,7 @@ final class Gutter: NSRulerView {
         bounds.fill()
         guard let d = doc, let lm = d.textView.layoutManager, let tc = d.textView.textContainer else { return }
         let tv = d.textView
-        let ns = tv.string as NSString
+        let ns = d.ns
         let starts = d.starts
         var visible = tv.visibleRect
         visible.origin.y -= tv.textContainerOrigin.y

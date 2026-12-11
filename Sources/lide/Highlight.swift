@@ -229,6 +229,15 @@ func selfTest() {
         ts.replaceCharacters(in: NSRange(location: loc, length: del), with: ins)
         precondition(doc.starts == lineStarts(ts.string), "line starts drifted after edit")
     }
+    // streaming open: cuts land after a newline or before a lead byte, slices rebuild the same line starts
+    let bytes = Data("ab\ncafé\n日本語\nxyz".utf8)
+    precondition(Doc.cut(bytes, from: 0, max: 5) == 3, "cut after newline")
+    precondition(Doc.cut(Data("日本語".utf8), from: 0, max: 4) == 3, "cut before lead byte")
+    precondition(Doc.decode(Data([0x61, 0xFF, 0x62]), 0..<3) as String == "a\u{FFFD}b", "lossy decode")
+    var col = 0
+    let txt = "a\n\tb\n日本語\nz" as NSString
+    let one = Doc.scan(txt, base: 0, tab: 4, col: &col)
+    precondition(one.starts == lineStarts(txt as String).dropFirst().map { $0 } && one.widest == 6, "scan: \(one)")
     // search
     let rgLine = Data(#"{"type":"match","data":{"path":{"text":"/r/a/b.go"},"lines":{"text":"x := \"héllo\" + target\n"},"line_number":7,"absolute_offset":0,"submatches":[{"match":{"text":"target"},"start":17,"end":23}]}}"#.utf8)
     let hit = Ripgrep.parse(rgLine, root: "/r")
