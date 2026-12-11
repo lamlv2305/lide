@@ -236,15 +236,6 @@ extension EditorArea {
 
     func emitStatus() { onStatus?(statusInfo()) }
 
-    /// Trust the workspace folder (saved across runs) so its language servers may start. "/" and the home folder are refused.
-    @discardableResult
-    func trustWorkspace() -> Bool {
-        guard let root = LSPHub.shared.root ?? current?.url.deletingLastPathComponent() else { alert("Cannot trust: no folder is open."); return false }
-        guard LSPHub.trust(root) else { alert("Cannot trust / or home folder, or something that is not a folder."); return false }
-        emitStatus()
-        return true
-    }
-
     func docShown(_ d: Doc) {
         emitStatus()
         if !findBar.isHidden { runFind() }
@@ -980,12 +971,10 @@ func diskSelfTest() {
 func trustStatusSelfTest() {
     let hub = LSPHub.shared, defaults = UserDefaults.standard, key = "lide.trustedRoots"
     let savedTrust = defaults.object(forKey: key), savedRoot = hub.root
-    var alerts: [String] = []
-    alertSink = { alerts.append($0) }
     let dir = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("lide-trust-\(getpid())").resolvingSymlinksInPath()
     try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     defer {
-        alertSink = nil; hub.root = savedRoot; try? FileManager.default.removeItem(at: dir)
+        hub.root = savedRoot; try? FileManager.default.removeItem(at: dir)
         if let s = savedTrust { defaults.set(s, forKey: key) } else { defaults.removeObject(forKey: key) }
     }
     let src = dir.appendingPathComponent("a.go")
@@ -996,11 +985,6 @@ func trustStatusSelfTest() {
     area.onStatus = { last = $0 }
     area.open(src)
     precondition(area.statusInfo().lsp == "Restricted", "untrusted folder: Restricted, got \(area.statusInfo().lsp)")
-    precondition(area.trustWorkspace() && alerts.isEmpty, "trust the temp root: \(alerts)")
-    precondition(last?.lsp != "Restricted" && area.statusInfo().lsp != "Restricted", "trusted: status leaves Restricted")
-    hub.root = URL(fileURLWithPath: "/")
-    precondition(!area.trustWorkspace() && alerts.last?.contains("Cannot trust / or home folder") == true, "refuse /: \(alerts)")
-    hub.root = URL(fileURLWithPath: NSHomeDirectory())
-    alerts = []
-    precondition(!area.trustWorkspace() && alerts.count == 1, "refuse home")
+    precondition(LSPHub.trust(dir), "trust the temp root")
+    precondition(last != nil && last?.lsp != "Restricted" && area.statusInfo().lsp != "Restricted", "trusted: status leaves Restricted")
 }
