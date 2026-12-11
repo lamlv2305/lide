@@ -647,8 +647,10 @@ func lspCheck(_ path: String) -> Never {
     let at = (text as NSString).length
     d.textView.textStorage?.replaceCharacters(in: NSRange(location: at, length: 0), with: plan.bad)
     // no client.edit here: the Doc feeds every storage edit to its client itself (didProcessEditing)
-    let gotDiag = lspWait(30) { diags.contains { $0.severity == 1 } }
-    let first = diags.first { $0.severity == 1 }
+    let plantedLine = LSPLineIndex(text as NSString).position(at).line + 1 // bad starts with a newline; errors already in the file do not count
+    let isPlanted: (LSPDiagnostic) -> Bool = { $0.severity == 1 && $0.range.start.line >= plantedLine }
+    let gotDiag = lspWait(30) { diags.contains(where: isPlanted) }
+    let first = diags.first(where: isPlanted)
     report("diagnostics", gotDiag, gotDiag ? "\(diags.count) total, first error line \(first!.range.start.line + 1): \(first!.message.prefix(60))" : "no error published in 30 s")
     _ = lspWait(1.2) { false } // let the verify pass run
     report("incrementalSync", client.resyncs == 0, "syncKind=\(client.syncKind) resyncs=\(client.resyncs)")
