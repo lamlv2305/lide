@@ -70,6 +70,8 @@ final class Gutter: NSRulerView {
         let origin = convert(NSPoint.zero, from: tv).y + tv.textContainerOrigin.y
         let current = Doc.lineIndex(starts, tv.selectedRange().location)
         let font = numberFont
+        let diagSev = d.diagLines(in: chars)
+        let pal = Style.pal(effectiveAppearance)
         var line = Doc.lineIndex(starts, chars.location)
         while line < starts.count && starts[line] <= NSMaxRange(chars) {
             let r: NSRect
@@ -86,6 +88,10 @@ final class Gutter: NSRulerView {
             let s = label.size()
             label.draw(at: NSPoint(x: ruleThickness - 14 - s.width, y: y + (r.height - s.height) / 2))
             let bar = NSRect(x: ruleThickness - 6, y: y, width: 3, height: r.height)
+            if let sev = diagSev[line] { // diagnostic dot, left of the number
+                pal.severity(sev).setFill()
+                NSBezierPath(ovalIn: NSRect(x: 7, y: y + (r.height - 6) / 2, width: 6, height: 6)).fill()
+            }
             if d.marks.added.contains(line) { Gutter.addedColor.setFill(); bar.fill() }
             if d.marks.modified.contains(line) { Gutter.modifiedColor.setFill(); bar.fill() }
             if d.marks.deleted.contains(line) {

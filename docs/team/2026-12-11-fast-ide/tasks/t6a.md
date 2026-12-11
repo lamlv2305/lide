@@ -21,10 +21,20 @@ Gate fixes:
 - Merge gate: runUICheck must print OK lines (via temporary hook) before you report done.
 
 ## Steps
-- [ ] 1. Tabs: TabBar over the editor (open docs, active, dirty dot, close, click to switch, middle/close button), Cmd-W close, Ctrl-Tab / Cmd-Shift-[ ] switch.
-- [ ] 2. FindBar in editor area (replace old find UI if any), matches highlighted with search match color as temporary attrs, count n/m.
-- [ ] 3. Diagnostics UI + onStatus counts.
-- [ ] 4. Definition, hover, completion.
-- [ ] 5. runUICheck; Check; Notes.
+- [x] 1. Tabs: TabBar over the editor (open docs, active, dirty dot, close, click to switch, middle/close button), Cmd-W close, Ctrl-Tab / Cmd-Shift-[ ] switch.
+- [x] 2. FindBar in editor area (replace old find UI if any), matches highlighted with search match color as temporary attrs, count n/m.
+- [x] 3. Diagnostics UI + onStatus counts.
+- [x] 4. Definition, hover, completion.
+- [x] 5. runUICheck; Check; Notes.
 
 ## Notes from coder
+Check: release build ok, --selftest ok (new editorUISelfTest), bench-edit big.go p50 8.2 / p95 11.1-12.3 ms (< 16). runUICheck via a temporary main.swift hook (reverted) on a copy of the gomod scratch file, gopls: diagnostics OK (squiggle attribute, gutter dot, status errors=1), definition OK, hover OK, completion OK (list, Tab inserts the name), find OK.
+What changed:
+- EditorArea: TabBar (UI/TabBar.swift) + FindBar above the editor, own constraints. updateTabs feeds TabItem (icon, dirty). Right-click menu on the bar acts on the ACTIVE tab (TabBar is final and its hit test private; I did not edit it). EditorUI.swift holds the glue; EditorUIState holds find/hover/completion state.
+- Contract APIs: onStatus, showFind, goToDefinition, showHover, triggerCompletion, findNext, findPrevious, closeTab, nextTab, prevTab, openFile(_:select:), runUICheck(path:). Also statusInfo(), emitStatus(). Old APIs (open, select, closeTabs, cycle, ...) unchanged for main.swift.
+- Find: performTextFinderAction override in EditorTextView (tags 1/12 show, 2 next, 3 prev, 7 use selection), usesFindBar off, menu validation kept enabled. Matches computed off main on a copy (case/word/regex), highlighted as temporary backgroundColor attributes around the view, count n of m. Large docs (> 8 MB): no list, next/previous search an 8 MB window. Esc closes.
+- Diagnostics: DiagMark temporary attribute (custom key lideDiag) so squiggles move with edits; EditorTextView draws the wave behind the text in the severity color; Gutter draws a dot per line (read back from the attributes); StatusInfo counts from the last publish.
+- Definition (Cmd-click, F12, Ctrl-Opt-D), hover (500 ms rest, diagnostic message + LSP text, closes on mouse move/Esc/edit), completion (trigger on typing . and rust ::, Ctrl-Space or Opt-Esc; client side prefix filter; up/down/Tab/Enter/Esc only while open; textEdit or word-prefix replace through insertText so undo and LSP edits work; snippet placeholders stripped). Replies are dropped when doc, version or caret moved.
+- Indent guide color follows appearance (black 0.1 on light).
+- Edited outside my list: none in UI/*. LSP.swift untouched this time.
+Limits: no replace in find (tag 12 just opens find). Right-click tab menu acts on the active tab. Cmd-hover underline not done. Visual look checked only by code (no GUI launch); squiggle/dots drawn in code paths exercised by runUICheck attributes, not by a bitmap.

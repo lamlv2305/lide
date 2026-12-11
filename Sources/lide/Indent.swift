@@ -78,13 +78,64 @@ enum Indent {
     }
 }
 
-/// The editor's text view: draws indent guides behind the text, one thin line per indent level.
+/// The editor's text view: indent guides and diagnostic squiggles behind the text, plus the key and mouse hooks of EditorUI.swift.
 final class EditorTextView: NSTextView {
     weak var doc: Doc?
-    static let guideColor = NSColor(white: 1, alpha: 0.1) // VS Code dark: editorIndentGuide.background
+    var onFinder: ((Int) -> Void)? // NSTextFinder.Action raw value of the menu item: Cmd-F, Cmd-G, Shift-Cmd-G
+    var onKey: ((NSEvent) -> Bool)? // true = handled (completion keys, F12, Ctrl-Space, Esc)
+    var onCmdClick: ((Int) -> Bool)? // character index under the pointer
+    var onHover: ((Int?) -> Void)? // character under the pointer, nil when none
+    private var hoverArea: NSTrackingArea?
+
+    /// VS Code dark: editorIndentGuide.background; on a light editor the same line in black.
+    var guideColor: NSColor { Style.pal(effectiveAppearance).dark ? NSColor(white: 1, alpha: 0.1) : NSColor(white: 0, alpha: 0.1) }
+
+    override func performTextFinderAction(_ sender: Any?) {
+        let tag = (sender as? NSMenuItem)?.tag ?? (sender as? NSControl)?.tag ?? 1
+        if let f = onFinder { f(tag) } else { super.performTextFinderAction(sender) }
+    }
+    override func validateUserInterfaceItem(_ item: NSValidatedUserInterfaceItem) -> Bool {
+        if item.action == #selector(NSResponder.performTextFinderAction(_:)) { return onFinder != nil } // usesFindBar is off, so AppKit would grey these out
+        return super.validateUserInterfaceItem(item)
+    }
+    override func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if item.action == #selector(NSResponder.performTextFinderAction(_:)) { return onFinder != nil }
+        return super.validateMenuItem(item)
+    }
+
+    override func keyDown(with e: NSEvent) {
+        if onKey?(e) == true { return }
+        super.keyDown(with: e)
+    }
+
+    /// The character under the pointer, nil past the end of a line or below the text.
+    func charIndex(at e: NSEvent) -> Int? {
+        guard let lm = layoutManager, let tc = textContainer, let ts = textStorage, ts.length > 0 else { return nil }
+        let p = convert(e.locationInWindow, from: nil), o = textContainerOrigin
+        let pt = NSPoint(x: p.x - o.x, y: p.y - o.y)
+        var frac: CGFloat = 0
+        let g = lm.glyphIndex(for: pt, in: tc, fractionOfDistanceThroughGlyph: &frac)
+        guard g < lm.numberOfGlyphs, lm.boundingRect(forGlyphRange: NSRange(location: g, length: 1), in: tc).contains(pt) else { return nil }
+        return lm.characterIndexForGlyph(at: g)
+    }
+
+    override func mouseDown(with e: NSEvent) {
+        if e.modifierFlags.contains(.command), let h = onCmdClick, let i = charIndex(at: e), h(i) { return }
+        super.mouseDown(with: e)
+    }
+    override func mouseMoved(with e: NSEvent) { super.mouseMoved(with: e); onHover?(charIndex(at: e)) }
+    override func mouseExited(with e: NSEvent) { super.mouseExited(with: e); onHover?(nil) }
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let a = hoverArea { removeTrackingArea(a) }
+        let a = NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self)
+        addTrackingArea(a)
+        hoverArea = a
+    }
 
     override func drawBackground(in rect: NSRect) {
         super.drawBackground(in: rect)
+        drawSquiggles(in: rect)
         guard Prefs.indentGuides, let d = doc, let lm = layoutManager, let tc = textContainer else { return }
         let ns = d.ns
         guard ns.length > 0 else { return }
@@ -99,7 +150,7 @@ final class EditorTextView: NSTextView {
             return Indent.columns(ns, line: NSRange(location: starts[i], length: end - starts[i]), tab: tab)
         })
         let x0 = o.x + tc.lineFragmentPadding, step = max(1, d.indentStep)
-        EditorTextView.guideColor.setFill()
+        guideColor.setFill()
         for i in first...last where starts[i] < ns.length {
             let c = cols[i - lo]
             guard c > 0 else { continue }
@@ -107,6 +158,33 @@ final class EditorTextView: NSTextView {
             for col in stride(from: 0, to: c, by: step) {
                 NSRect(x: (x0 + CGFloat(col) * d.charWidth).rounded(), y: lr.minY + o.y, width: 1, height: lr.height).fill()
             }
+        }
+    }
+
+    /// A wavy line under every DiagMark run in view, in the severity color. The marks are temporary attributes, so they move with edits.
+    private func drawSquiggles(in rect: NSRect) {
+        guard let lm = layoutManager, let tc = textContainer, let ts = textStorage, ts.length > 0 else { return }
+        let o = textContainerOrigin
+        let vis = lm.characterRange(forGlyphRange: lm.glyphRange(forBoundingRect: rect.offsetBy(dx: -o.x, dy: -o.y), in: tc), actualGlyphRange: nil)
+        let pal = Style.pal(effectiveAppearance)
+        var i = vis.location
+        while i < NSMaxRange(vis) {
+            var run = NSRange(location: 0, length: 0)
+            let v = lm.temporaryAttribute(.lideDiag, atCharacterIndex: i, longestEffectiveRange: &run, in: vis)
+            if let m = v as? DiagMark {
+                pal.severity(m.severity).setStroke()
+                let glyphs = lm.glyphRange(forCharacterRange: NSIntersectionRange(run, vis), actualCharacterRange: nil)
+                lm.enumerateEnclosingRects(forGlyphRange: glyphs, withinSelectedGlyphRange: NSRange(location: NSNotFound, length: 0), in: tc) { r, _ in
+                    let y = r.maxY + o.y - 3, x0 = r.minX + o.x, x1 = r.maxX + o.x
+                    let path = NSBezierPath()
+                    path.lineWidth = 1
+                    path.move(to: NSPoint(x: x0, y: y))
+                    var x = x0, up = true
+                    while x < x1 { x = min(x + 2, x1); path.line(to: NSPoint(x: x, y: y + (up ? -1.5 : 1.5))); up.toggle() }
+                    path.stroke()
+                }
+            }
+            i = max(NSMaxRange(run), i + 1)
         }
     }
 }
