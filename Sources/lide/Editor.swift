@@ -464,6 +464,8 @@ final class EditorArea: NSObject, NSTextViewDelegate {
         let d = Doc(url: url, text: text as String)
         d.large = size > Doc.largeBytes
         d.onDisk = stamp
+        d.textView.setSelectedRange(NSRange(location: 0, length: 0)) // open at the top, not after the text that was set
+        d.textView.scrollRangeToVisible(NSRange(location: 0, length: 0))
         d.hasBOM = head.starts(with: [0xEF, 0xBB, 0xBF])
         if !valid { d.markInvalid() }
         trace("  Doc init", since: t1)
