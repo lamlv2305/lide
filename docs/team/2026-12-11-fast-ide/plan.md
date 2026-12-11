@@ -57,7 +57,8 @@ Spec: spec.md. Brief: context.md. Size L, run as 3 batches, every merge leaves a
 - [x] s2 trust gate + PATH + git + bounds - merged
 - [x] s1 open/save safety + hover markdown - merged ee65f34
 - [x] s1b/s3 trust wiring + UI - merged f6575d5
-- [ ] security-reviewer: no open critical/high
+- [x] s4/s4b/s5/s3b re-check fixes - merged
+- [x] security-reviewer: no open critical/high (re-check: all fixed; new MED git filter fixed in s4/s4b)
 - [ ] verifier: all Done checks PASS
 - [ ] reviewer: SHIP
 Status: VERIFYING (security fixes merged; real clock 20:10 GMT+7)

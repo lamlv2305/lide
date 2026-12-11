@@ -9,6 +9,9 @@ LOW fixed: LSP framing bounds (0 <= len <= 64 MB, bad header -> restart), decode
 LOW accepted: full env passed to servers/rg/git (normal for editors; user's own vars).
 Polish (same batch): hover popover renders markdown-lite (strip fences, code in mono, --- as divider).
 
+## Re-check (security-reviewer, after f6575d5)
+All earlier findings fixed. New: MED git filter via config.worktree -> s4 (skip git when untrusted + --show-scope local/worktree check) + s4b (fail closed). LOW broad trust -> s4 refuses /Users, /Volumes/<disk>, ~/Downloads|Desktop|Documents. LOW unsafe EditorArea.trustWorkspace -> s5 removed. LOW save drops owner/ACL/xattr/hard links -> accepted (ponytail note; normal for atomic save).
+
 ## Tasks (order: s2 first; s1 parallel with s2 for open/save/hover, trustForThisRun line added after s2 merges; s3 after s2)
 - s1 spine coder: Editor.swift (+EditorUI.swift, UI/Popovers.swift): MED-2, MED-3, save mtime/perms/symlink, hover markdown, trustForThisRun line in runUICheck is added only after s2 merges (leader sends a follow-up); --ui-check passing is the s1 merge gate.
 - s2 LSP coder (t3): LSP.swift, LSPTypes.swift, Search.swift (PATH only), Git.swift, Highlight.swift (decodeTokens only), scripts/verify-thirdparty.sh + vendor script (SUMS incl. Queries): HIGH-1 core (trust store + gate + GOTOOLCHAIN + status .restricted + API `LSPHub.isTrusted(_ root: URL) -> Bool`, `LSPHub.trust(_ root: URL)`, `LSPHub.trustForThisRun(_ root: URL)`), MED-1, MED-4, LSP/decode bounds, script fixes. Selftests for each.
