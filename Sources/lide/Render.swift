@@ -13,6 +13,8 @@ func renderMain(dir: String, project: String, file: String?) -> Never {
     let root = URL(fileURLWithPath: project).standardizedFileURL
     LSPHub.shared.resolvePath()
     d.openRoot(root)
+    let restricted = CommandLine.arguments.contains("--restricted") // render a project nobody trusted: only restricted-dark.png
+    if !restricted { LSPHub.trustForThisRun(root) } // a flag the user typed: trusted until exit, not saved
     d.git.refresh()
     if let file { d.editor.open(file.hasPrefix("/") ? URL(fileURLWithPath: file) : root.appendingPathComponent(file)) }
     d.window.setFrame(NSRect(x: 0, y: 0, width: 1200, height: 800), display: false)
@@ -42,6 +44,11 @@ func renderMain(dir: String, project: String, file: String?) -> Never {
     }
     spin(2) // tree listing, git, file open, highlight
     nudge()
+    if restricted {
+        if let doc = d.editor.current, case .restricted? = LSPHub.shared.status(for: doc) { d.rootView.status.info.lsp = StatusBar.restricted }
+        shot("restricted-dark.png", dark: true)
+        exit(0)
+    }
     let gotDiag = wait(30) { d.rootView.status.info.errors > 0 } // a language server may answer; no server just means no squiggle shots
     spin(0.5)
     shot("main-dark.png", dark: true)

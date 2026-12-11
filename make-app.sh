@@ -23,5 +23,5 @@ cat > "$APP/Contents/Info.plist" <<'EOF'
   <key>NSHighResolutionCapable</key><true/>
 </dict></plist>
 EOF
-codesign --force --sign - "$APP"
+codesign --force --options runtime --sign - "$APP"
 echo "built $APP"
