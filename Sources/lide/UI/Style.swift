@@ -59,6 +59,9 @@ enum Style {
             "escape": hex(0x7c7d82), "constructor": hex(0x5b79e3), "label": hex(0x5c78e2), "module": hex(0x383a42), "namespace": hex(0x383a42),
         ])
 
+    /// Color that follows light/dark (also in temporary attributes and layer-free drawing).
+    static func dyn(_ f: @escaping (Pal) -> NSColor) -> NSColor { NSColor(name: nil) { f(pal($0)) } }
+
     static func pal(_ a: NSAppearance?) -> Pal {
         a?.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? oneDark : oneLight
     }

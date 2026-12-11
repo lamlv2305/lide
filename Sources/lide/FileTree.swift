@@ -26,7 +26,7 @@ final class TreeCell: NSTableCellView {
 }
 
 final class FileTree: NSObject, NSOutlineViewDataSource, NSOutlineViewDelegate {
-    let outline = NSOutlineView()
+    let outline = HoverOutline()
     let scroll: NSScrollView = OverlayScrollView()
     var root: Node?
     var git: GitStatus?
@@ -38,14 +38,19 @@ final class FileTree: NSObject, NSOutlineViewDataSource, NSOutlineViewDelegate {
         outline.addTableColumn(col)
         outline.outlineTableColumn = col
         outline.headerView = nil
-        outline.style = .sourceList
+        outline.style = .plain
+        outline.rowHeight = 24
+        outline.indentationPerLevel = 14
+        outline.intercellSpacing = .zero
+        outline.backgroundColor = Style.dyn { $0.panel }
         outline.dataSource = self
         outline.delegate = self
         outline.target = self
         outline.action = #selector(clicked)
         scroll.documentView = outline
         scroll.hasVerticalScroller = true
-        scroll.drawsBackground = false
+        scroll.drawsBackground = true
+        scroll.backgroundColor = Style.dyn { $0.panel }
     }
 
     func setRoot(_ url: URL) {
@@ -77,6 +82,8 @@ final class FileTree: NSObject, NSOutlineViewDataSource, NSOutlineViewDelegate {
         outline.reloadData(forRowIndexes: IndexSet(0..<outline.numberOfRows), columnIndexes: [0])
     }
 
+    func outlineView(_ o: NSOutlineView, rowViewForItem item: Any) -> NSTableRowView? { StyledRowView() }
+
     private func node(_ item: Any?) -> Node? { (item as? Node) ?? root }
 
     // open/closed folder icon
@@ -95,7 +102,7 @@ final class FileTree: NSObject, NSOutlineViewDataSource, NSOutlineViewDelegate {
         cell.imageView?.image = Icons.icon(for: n.url, isDir: n.isDir, expanded: n.isDir && o.isItemExpanded(n))
         let st = git?.state(n.url, isDir: n.isDir)
         let ignored = git?.isIgnored(n.url) ?? false
-        cell.textField?.textColor = st?.color ?? (ignored ? Theme.hex(0x8C8C8C) : .labelColor) // VS Code's ignored color
+        cell.textField?.textColor = st?.color ?? (ignored ? Style.dyn { $0.placeholder } : Style.dyn { $0.text })
         cell.imageView?.alphaValue = ignored ? 0.5 : 1
         cell.badge.stringValue = st.map { n.isDir ? "•" : String($0.rawValue) } ?? ""
         cell.badge.textColor = st?.color

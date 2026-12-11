@@ -164,20 +164,26 @@ final class SearchPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate, N
         w.titlebarAppearsTransparent = true
         w.titleVisibility = .hidden
         w.isMovableByWindowBackground = true
+        w.backgroundColor = Style.dyn { $0.panel }
         w.delegate = self
         let v = w.contentView!
         field.placeholderString = "Search"
         field.font = .systemFont(ofSize: 15)
         field.delegate = self
         field.focusRingType = .none
-        status.textColor = .secondaryLabelColor
+        field.drawsBackground = false
+        field.isBordered = false
+        field.textColor = Style.dyn { $0.text }
+        status.textColor = Style.dyn { $0.muted }
         status.font = .systemFont(ofSize: 11)
         let col = NSTableColumn(identifier: .init("c"))
         table.addTableColumn(col)
         table.headerView = nil
         table.dataSource = self
         table.delegate = self
-        table.rowHeight = 20
+        table.rowHeight = 22
+        table.style = .plain
+        table.intercellSpacing = .zero
         table.target = self
         table.doubleAction = #selector(pickClicked)
         let sc = OverlayScrollView()
@@ -304,6 +310,8 @@ final class SearchPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate, N
 
     func numberOfRows(in t: NSTableView) -> Int { mode == .files ? shown.count : rows.count }
 
+    func tableView(_ t: NSTableView, rowViewForRow row: Int) -> NSTableRowView? { StyledRowView() }
+
     func tableView(_ t: NSTableView, viewFor col: NSTableColumn?, row: Int) -> NSView? {
         let cell = t.makeView(withIdentifier: .init("r"), owner: nil) as? NSTextField ?? {
             let f = NSTextField(labelWithString: "")
@@ -312,15 +320,15 @@ final class SearchPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate, N
             return f
         }()
         let s = NSMutableAttributedString()
-        let dim: [NSAttributedString.Key: Any] = [.foregroundColor: NSColor.secondaryLabelColor, .font: NSFont.systemFont(ofSize: 12)]
-        let main: [NSAttributedString.Key: Any] = [.foregroundColor: NSColor.labelColor, .font: NSFont.systemFont(ofSize: 13)]
+        let dim: [NSAttributedString.Key: Any] = [.foregroundColor: Style.dyn { $0.muted }, .font: NSFont.systemFont(ofSize: 12)]
+        let main: [NSAttributedString.Key: Any] = [.foregroundColor: Style.dyn { $0.text }, .font: NSFont.systemFont(ofSize: 13)]
         if mode == .files {
             let p = shown[row] as NSString
             s.append(NSAttributedString(string: p.lastPathComponent + "  ", attributes: main))
             s.append(NSAttributedString(string: p.deletingLastPathComponent, attributes: dim))
         } else if case let .file(path, n) = rows[row] {
             let p = path as NSString
-            s.append(NSAttributedString(string: p.lastPathComponent + "  ", attributes: [.foregroundColor: NSColor.labelColor, .font: NSFont.boldSystemFont(ofSize: 13)]))
+            s.append(NSAttributedString(string: p.lastPathComponent + "  ", attributes: [.foregroundColor: Style.dyn { $0.text }, .font: NSFont.boldSystemFont(ofSize: 13)]))
             s.append(NSAttributedString(string: p.deletingLastPathComponent + "  ", attributes: dim))
             s.append(NSAttributedString(string: "\(n)", attributes: dim))
         } else if case let .hit(i) = rows[row] {
@@ -331,10 +339,10 @@ final class SearchPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate, N
             let shownCode = String(code.prefix(200))
             s.append(NSAttributedString(string: "      \(h.line)  ", attributes: dim))
             let start = s.length
-            s.append(NSAttributedString(string: shownCode, attributes: [.foregroundColor: NSColor.labelColor, .font: Prefs.font]))
+            s.append(NSAttributedString(string: shownCode, attributes: [.foregroundColor: Style.dyn { $0.fg }, .font: Prefs.font]))
             let m = NSRange(location: start + h.col - lead, length: h.len)
             if m.location >= start && NSMaxRange(m) <= s.length {
-                s.addAttributes([.backgroundColor: Theme.hex(0x613214), .foregroundColor: Theme.hex(0xFFE66D)], range: m) // the match
+                s.addAttributes([.backgroundColor: Style.dyn { $0.searchMatch }, .foregroundColor: Style.dyn { $0.text }], range: m) // the match
             }
         }
         cell.attributedStringValue = s
