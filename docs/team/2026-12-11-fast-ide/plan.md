@@ -54,6 +54,9 @@ Spec: spec.md. Brief: context.md. Size L, run as 3 batches, every merge leaves a
 - [x] t6a editor area: tabs, find bar, LSP UI - merged c529569
 - [x] t6b window chrome + palettes + render - merged fd19788
 - [x] t6c wire status/commands/ui-check - merged 38e617a
+- [x] s2 trust gate + PATH + git + bounds - merged
+- [x] s1 open/save safety + hover markdown - merged ee65f34
+- [ ] s1b/s3 trust wiring + UI
 - [ ] security-reviewer: no open critical/high
 - [ ] verifier: all Done checks PASS
 - [ ] reviewer: SHIP
