@@ -1,7 +1,7 @@
 import AppKit
 
 /// lide --render <dir> <project> [file]: build the real window offscreen (never shown, no Dock icon, no activation),
-/// write main-dark.png, main-light.png, palette-dark.png, palette-light.png and commands-dark.png into dir, then exit.
+/// write main-dark/main-light/palette-dark/commands-dark.png (+ diag/hover/completion when a language server answers) into dir, then exit.
 func renderMain(dir: String, project: String, file: String?) -> Never {
     _ = NSApplication.shared
     NSApp.setActivationPolicy(.prohibited)
@@ -11,17 +11,29 @@ func renderMain(dir: String, project: String, file: String?) -> Never {
     NSApp.mainMenu = d.buildMenu()
     d.buildWindow()
     let root = URL(fileURLWithPath: project).standardizedFileURL
+    LSPHub.shared.resolvePath()
     d.openRoot(root)
     d.git.refresh()
     if let file { d.editor.open(file.hasPrefix("/") ? URL(fileURLWithPath: file) : root.appendingPathComponent(file)) }
     d.window.setFrame(NSRect(x: 0, y: 0, width: 1200, height: 800), display: false)
     func spin(_ s: Double) { RunLoop.main.run(until: Date().addingTimeInterval(s)) }
+    func wait(_ secs: Double, _ cond: () -> Bool) -> Bool {
+        let end = Date().addingTimeInterval(secs)
+        while !cond() { if Date() > end { return false }; spin(0.02) }
+        return true
+    }
+    func nudge() { // an unshown window never scrolls: put the text clear of the gutter and ask for colors once
+        guard let doc = d.editor.current else { return }
+        let clip = doc.scroll.contentView
+        clip.scroll(to: NSPoint(x: -clip.contentInsets.left, y: 0))
+        doc.scroll.reflectScrolledClipView(clip)
+    }
     func shot(_ name: String, dark: Bool) {
         d.window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
-        spin(0.4)
+        nudge()
+        spin(0.5)
         guard let v = d.window.contentView?.superview else { return }
         v.layoutSubtreeIfNeeded()
-        d.window.contentView?.layoutSubtreeIfNeeded()
         guard let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) else { return }
         v.cacheDisplay(in: v.bounds, to: rep)
         try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
@@ -29,21 +41,37 @@ func renderMain(dir: String, project: String, file: String?) -> Never {
         print("wrote", dir + "/" + name)
     }
     spin(2) // tree listing, git, file open, highlight
-    if let doc = d.editor.current { // never shown, so nothing scrolled the text clear of the gutter or asked for colors: do it once
-        let clip = doc.scroll.contentView
-        clip.scroll(to: NSPoint(x: -clip.contentInsets.left, y: 0))
-        doc.scroll.reflectScrolledClipView(clip)
-        spin(0.5)
-    }
+    nudge()
+    let gotDiag = wait(30) { d.rootView.status.info.errors > 0 } // a language server may answer; no server just means no squiggle shots
+    spin(0.5)
     shot("main-dark.png", dark: true)
     shot("main-light.png", dark: false)
     d.showFilePalette(query: "ed")
     spin(0.8)
-    shot("palette-light.png", dark: false)
     shot("palette-dark.png", dark: true)
     d.showCommandPalette()
-    d.palettes.panel.reset(query: "")
     spin(0.3)
     shot("commands-dark.png", dark: true)
+    d.palettes.panel.reset(query: "Editor") // the Editor section with its key hints
+    spin(0.2)
+    shot("commands-editor-dark.png", dark: true)
+    d.palettes.hide()
+    if gotDiag, let doc = d.editor.current {
+        let ns = doc.ns
+        func at(_ s: String, _ extra: Int = 0) -> Int { ns.range(of: s).location + extra }
+        d.editor.showHover(at: at("= total", 3)) // on the error: message under the squiggle
+        _ = wait(10) { d.editor.ui.hover != nil }
+        shot("diag-dark.png", dark: true)
+        d.editor.closeHover()
+        d.editor.showHover(at: at("add(1, 2)", 1))
+        _ = wait(10) { d.editor.ui.hover != nil }
+        shot("hover-dark.png", dark: true)
+        d.editor.closeHover()
+        doc.textView.setSelectedRange(NSRange(location: at("fmt.Pri", 7), length: 0))
+        d.editor.triggerCompletion()
+        _ = wait(10) { d.editor.ui.list != nil }
+        shot("completion-dark.png", dark: true)
+        d.editor.closeCompletion()
+    } else { print("no diagnostics (language server not available): skipped diag/hover/completion shots") }
     exit(0)
 }

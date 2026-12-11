@@ -18,6 +18,7 @@ if let i = args.firstIndex(of: "--bench-open"), i + 1 < args.count {
     Bench.open(args[i + 1], png: args.firstIndex(of: "--png").flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil })
 }
 if let i = args.firstIndex(of: "--bench-edit"), i + 1 < args.count { Bench.edit(args[i + 1]) }
+if let i = args.firstIndex(of: "--ui-check"), i + 1 < args.count { exit(runUICheck(path: args[i + 1])) }
 if let i = args.firstIndex(of: "--render"), i + 2 < args.count { renderMain(dir: args[i + 1], project: args[i + 2], file: i + 3 < args.count ? args[i + 3] : nil) }
 
 let app = NSApplication.shared
@@ -53,6 +54,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     let rootView = RootView()
     let palettes = PaletteHost()
     var headless = false // --render: no frame autosave
+    private var appearanceObs: NSKeyValueObservation?
 
     /// Window, panels and wiring. No ordering front, no activation: --render uses it too.
     func buildWindow() {
@@ -63,6 +65,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         window.titlebarAppearsTransparent = true // traffic lights sit on our title bar
         window.titleVisibility = .hidden
         window.delegate = self // appearance follows the system
+        // syntax and LSP colors are written as plain temporary attributes: recolor when light/dark flips
+        appearanceObs = window.observe(\.effectiveAppearance) { [weak self] _, _ in
+            DispatchQueue.main.async { guard let self else { return }; self.editor.docs.forEach { self.editor.paint($0) } }
+        }
         if !headless { window.center(); window.setFrameAutosaveName("main") }
         rootView.split.addArrangedSubview(tree.scroll)
         rootView.split.addArrangedSubview(editor.view)
@@ -78,6 +84,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
         editor.gitState = { [weak self] url in self?.git.state(url, isDir: false) }
         editor.onSaved = { [weak self] in self?.git.refresh() }
+        editor.onStatus = { [weak self] in self?.rootView.status.info = $0 }
+        setupEditorCommands()
         git.onChange = { [weak self] in
             self?.tree.refresh(); self?.editor.updateTabs(); self?.editor.reloadBases()
             self?.rootView.titleBar.branch = self?.git.branch ?? ""
@@ -338,11 +346,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         FileIndex.shared.refresh(root) { [weak self] in if self?.palettes.isOpen == true { apply(self?.palettes.panel.query ?? "") } }
     }
 
-    /// Shift-Cmd-P: every menu action. Editor commands (find, definition, completion, tabs) are added by t6c: append to `extraCommands`.
+    /// Editor section of the command palette. Hints match the key handling in EditorUI.
+    func setupEditorCommands() {
+        let e = editor
+        extraCommands = [
+            ("Editor: Find", "⌘F", { e.showFind() }),
+            ("Editor: Find Next", "⌘G", { e.findNext() }),
+            ("Editor: Find Previous", "⇧⌘G", { e.findPrevious() }),
+            ("Editor: Go to Definition", "F12", { e.goToDefinition() }),
+            ("Editor: Show Hover", "", { e.showHover() }),
+            ("Editor: Trigger Completion", "⌃Space", { e.triggerCompletion() }),
+            ("Editor: Close Tab", "⌘W", { e.closeTab() }),
+            ("Editor: Next Tab", "⌘}", { e.nextTab() }),
+            ("Editor: Previous Tab", "⌘{", { e.prevTab() }),
+        ]
+    }
+
+    /// Shift-Cmd-P: every menu action, then the Editor section (extraCommands).
     var extraCommands: [(title: String, hint: String, run: () -> Void)] = []
     func showCommandPalette() {
         let cmds = (NSApp.mainMenu?.commands() ?? []).filter { c in
-            c.item.action != #selector(commandPalette(_:)) && NSApp.target(forAction: c.item.action!, to: c.item.target, from: c.item) != nil
+            ![#selector(commandPalette(_:)), #selector(NSResponder.performTextFinderAction(_:)), #selector(closeTab(_:)), #selector(nextTab(_:)), #selector(prevTab(_:))].contains(c.item.action!) // Editor section has these
+                && NSApp.target(forAction: c.item.action!, to: c.item.target, from: c.item) != nil
         }
         let rows = cmds.map { ListRow(title: $0.title, hint: $0.hint) } + extraCommands.map { ListRow(title: $0.title, hint: $0.hint) }
         palettes.show(in: rootView, placeholder: "Run a command…", items: rows) { [weak self] i in
