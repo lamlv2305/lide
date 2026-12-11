@@ -34,7 +34,9 @@ func processStartTime() -> Date {
     return Date(timeIntervalSince1970: Double(tv.tv_sec) + Double(tv.tv_usec) / 1e6)
 }
 
+var alertSink: ((String) -> Void)? // tests collect messages here instead of showing a dialog
 func alert(_ text: String) {
+    if let alertSink { alertSink(text); return }
     let a = NSAlert()
     a.messageText = text
     a.runModal()

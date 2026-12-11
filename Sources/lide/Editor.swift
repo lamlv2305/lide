@@ -1,44 +1,5 @@
 import AppKit
 
-enum Lang {
-    case go, js, jsx, ts, tsx, md, json, yaml
-
-    init?(_ url: URL) {
-        switch url.pathExtension.lowercased() {
-        case "go": self = .go
-        case "js", "mjs", "cjs": self = .js
-        case "jsx": self = .jsx
-        case "ts", "mts", "cts": self = .ts
-        case "tsx": self = .tsx
-        case "md", "markdown": self = .md
-        case "json", "jsonc": self = .json
-        case "yaml", "yml": self = .yaml
-        default: return nil
-        }
-    }
-
-    var lspId: String {
-        switch self {
-        case .go: "go"
-        case .js: "javascript"
-        case .jsx: "javascriptreact"
-        case .ts: "typescript"
-        case .tsx: "typescriptreact"
-        case .md: "markdown"
-        case .json: "json"
-        case .yaml: "yaml"
-        }
-    }
-
-    var server: (cmd: String, args: [String])? {
-        switch self {
-        case .go: ("gopls", [])
-        case .md, .json, .yaml: nil
-        case .js, .jsx, .ts, .tsx: ("typescript-language-server", ["--stdio"])
-        }
-    }
-}
-
 /// Editor font, saved across launches. Defaults match VS Code on macOS: Menlo 12, line height 1.5x, tab 4.
 enum Prefs {
     static let defaultFont = NSFont(name: "Menlo", size: 12) ?? .monospacedSystemFont(ofSize: 12, weight: .regular)
@@ -71,7 +32,7 @@ final class Doc: NSObject, NSTextStorageDelegate {
     var tokenRange = NSRange(location: 0, length: 0) // range the last LSP tokens cover
     var tokensVersion = 0 // text version the tokens were computed for
     var scrollWork: DispatchWorkItem?
-    private var edits = 0 // bumps on every text change
+    private(set) var edits = 0 // bumps on every text change
     private var startsCache: (edits: Int, starts: [Int])?
     var base: [Int]? // line hashes of git's staged copy; nil = not in git
     var marks = LineMarks()
@@ -80,7 +41,11 @@ final class Doc: NSObject, NSTextStorageDelegate {
     var loaded = true // false while the rest of a big file is still streaming in
     var large = false // over 8 MB: no LSP, later no tree-sitter
     var cancelled = false // closed while loading
-    private var loading = false // slices are appending: edit side effects off
+    private(set) var loading = false // slices are appending: edit side effects off
+    var readOnlyReason: String? // set when the file is not valid UTF-8: shown, never saved
+    let syntax = SyntaxState()
+    /// Tests and benches: called with every edit exactly like the LSP client is (range in new text, length change, new text of the range).
+    var editHook: ((NSRange, Int, String) -> Void)?
     var editedAt = Date() // for --trace
     var barsLatency = -1.0 // seconds from the last edit to its bars, for tests
 
@@ -152,10 +117,10 @@ final class Doc: NSObject, NSTextStorageDelegate {
     }
 
     /// Visible lines plus about 20k chars each side, snapped to whole lines.
-    func paintWindow() -> NSRange {
+    func paintWindow(margin: Int = 20_000) -> NSRange {
         let ns = self.ns
         let v = visibleChars
-        let lo = max(0, v.location - 20_000), hi = min(ns.length, NSMaxRange(v) + 20_000)
+        let lo = max(0, v.location - margin), hi = min(ns.length, NSMaxRange(v) + margin)
         return ns.lineRange(for: NSRange(location: lo, length: hi - lo))
     }
 
@@ -232,8 +197,9 @@ final class Doc: NSObject, NSTextStorageDelegate {
             widestLine = Doc.widestLine(ns, in: NSRange(location: 0, length: ns.length), tab: widthTab)
         }
         let det = Prefs.detectIndentation ? Indent.detect(textView.string as NSString, tab: Prefs.tabSize) : nil
-        usesTabs = det?.tabs ?? !Prefs.insertSpaces
-        indentStep = usesTabs ? Prefs.tabSize : det?.step ?? Prefs.tabSize
+        let dflt = lang?.pack.indent // what the language says when the file shows no indentation
+        usesTabs = det?.tabs ?? dflt.map { $0 == 0 } ?? !Prefs.insertSpaces
+        indentStep = usesTabs ? Prefs.tabSize : det?.step ?? dflt ?? Prefs.tabSize
         let para = NSMutableParagraphStyle()
         para.tabStops = []
         para.defaultTabInterval = CGFloat(Prefs.tabSize) * charWidth
@@ -309,6 +275,12 @@ final class Doc: NSObject, NSTextStorageDelegate {
             if r.location >= oldEnd { return (NSRange(location: r.location + delta, length: r.length), t) }
             return nil
         }
+        syntaxEdited(range, delta: delta)
+        if lsp != nil || editHook != nil { // once per edit, from here and nowhere else: the server's copy follows the text edit by edit
+            let text = ns.substring(with: range)
+            lsp?.edit(url: url, editedRange: range, delta: delta, text: text, version: version + 1)
+            editHook?(range, delta, text)
+        }
     }
 }
 
@@ -316,25 +288,28 @@ final class Doc: NSObject, NSTextStorageDelegate {
 extension Doc {
     static let maxFile = 512 << 20, largeBytes = 8 << 20, firstChunk = 256 << 10, slice = 512 << 10
 
-    /// End of the piece starting at `from`: after a newline (always a UTF-8 boundary), else before a lead byte.
-    static func cut(_ data: Data, from: Int, max n: Int) -> Int {
-        let want = from + n
-        if want >= data.count { return data.count }
-        return data.withUnsafeBytes { (b: UnsafeRawBufferPointer) in
-            var i = want
-            while i > from { if b[i - 1] == 10 { return i }; i -= 1 }
-            i = want
-            while i > from && b[i] & 0xC0 == 0x80 { i -= 1 }
-            return i == from ? want : i
+    /// Length of the part of `d` that can be shown now: up to the last newline (always a UTF-8 boundary).
+    /// With no newline, everything except an unfinished UTF-8 sequence at the end.
+    static func cutEnd(_ d: Data) -> Int {
+        d.withUnsafeBytes { (b: UnsafeRawBufferPointer) in
+            var i = b.count
+            while i > 0 { if b[i - 1] == 10 { return i }; i -= 1 }
+            var j = b.count - 1, back = 0
+            while j >= 0 && b[j] & 0xC0 == 0x80 && back < 3 { j -= 1; back += 1 }
+            if j >= 0 {
+                let need = b[j] >= 0xF0 ? 4 : b[j] >= 0xE0 ? 3 : b[j] >= 0xC0 ? 2 : 1
+                if b.count - j < need { return j }
+            }
+            return b.count
         }
     }
 
-    /// Decode data[r] into a real NSString (no Swift bridge). Invalid UTF-8 becomes U+FFFD.
-    static func decode(_ data: Data, _ r: Range<Int>) -> NSString {
+    /// Decode into a real NSString (no Swift bridge). Invalid UTF-8 becomes U+FFFD and valid is false.
+    static func decode(_ data: Data) -> (text: NSString, valid: Bool) {
         data.withUnsafeBytes { b in
-            let p = UnsafeRawBufferPointer(rebasing: b[r])
-            if let s = NSString(bytes: p.baseAddress!, length: p.count, encoding: String.Encoding.utf8.rawValue) { return s }
-            return NSString(string: String(decoding: p, as: UTF8.self))
+            guard b.count > 0 else { return ("", true) }
+            if let s = NSString(bytes: b.baseAddress!, length: b.count, encoding: String.Encoding.utf8.rawValue) { return (s, true) }
+            return (NSString(string: String(decoding: b, as: UTF8.self)), false)
         }
     }
 
@@ -359,34 +334,55 @@ extension Doc {
         return (out, max(widest, col))
     }
 
-    /// Append the rest of `data` (from byte `from`) one slice at a time, one in flight. The view is read-only until done.
+    /// Not valid UTF-8: the text on screen is not the file, so it must never be saved.
+    func markInvalid() {
+        readOnlyReason = "not valid UTF-8"
+        textView.isEditable = false
+    }
+
+    /// Append the rest of the file one slice at a time, one in flight, read with plain reads (no mmap: a file that
+    /// shrinks mid-load just ends early). `carry` is what the first chunk read past its last newline.
+    /// The view is read-only until done.
     /// ponytail: a line cut by the first chunk without a newline starts the width count at 0.
-    func stream(_ data: Data, from: Int, done: @escaping () -> Void) {
+    func stream(_ fh: FileHandle, carry first: Data, done: @escaping () -> Void) {
         loaded = false
         loading = true
         textView.isEditable = false
         _ = starts // make sure the cache exists, slices extend it
         let q = DispatchQueue(label: "lide.load", qos: .userInitiated)
-        var pos = from, base = textView.textStorage!.length, col = 0
+        var carry = first, base = textView.textStorage!.length, col = 0
         let tab = Prefs.tabSize
+        func finish() {
+            try? fh.close()
+            loading = false
+            textView.isEditable = readOnlyReason == nil
+            loaded = true
+            done()
+        }
         func next() {
             q.async {
-                let end = Doc.cut(data, from: pos, max: Doc.slice)
-                let s = Doc.decode(data, pos..<end)
+                let more = (try? fh.read(upToCount: Doc.slice)) ?? Data()
+                let buf = carry + more
+                let eof = more.isEmpty
+                let end = eof ? buf.count : Doc.cutEnd(buf)
+                let piece = Data(buf.prefix(end))
+                carry = Data(buf.suffix(from: buf.startIndex + end))
+                let (s, valid) = Doc.decode(piece)
                 let (offs, w) = Doc.scan(s, base: base, tab: tab, col: &col)
                 base += s.length
-                pos = end
-                let last = end >= data.count
                 DispatchQueue.main.async { [self] in
-                    guard !cancelled else { return }
-                    let ts = textView.textStorage!
-                    ts.beginEditing()
-                    ts.append(NSAttributedString(string: s as String, attributes: baseAttrs))
-                    ts.endEditing()
-                    startsCache?.starts.append(contentsOf: offs)
-                    if w > widestLine { widestLine = w; fitWidth() }
-                    gutter?.updateThickness()
-                    if !last { next() } else { loading = false; textView.isEditable = true; loaded = true; done() }
+                    guard !cancelled else { try? fh.close(); return }
+                    if !valid { markInvalid() }
+                    if s.length > 0 {
+                        let ts = textView.textStorage!
+                        ts.beginEditing()
+                        ts.append(NSAttributedString(string: s as String, attributes: baseAttrs))
+                        ts.endEditing()
+                        startsCache?.starts.append(contentsOf: offs)
+                        if w > widestLine { widestLine = w; fitWidth() }
+                        gutter?.updateThickness()
+                    }
+                    if eof { finish() } else { next() }
                 }
             }
         }
@@ -426,26 +422,30 @@ final class EditorArea: NSObject, NSTextViewDelegate {
     func open(_ url: URL) {
         if let d = docs.first(where: { $0.url == url }) { show(d); return }
         let t0 = Date()
-        guard let data = try? Data(contentsOf: url, options: .alwaysMapped) else {
+        let size = ((try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? Int) ?? 0
+        guard size <= Doc.maxFile else {
+            alert("\(url.lastPathComponent) is \(size >> 20) MB. lide opens files up to \(Doc.maxFile >> 20) MB.")
+            return
+        }
+        guard let fh = try? FileHandle(forReadingFrom: url) else {
             alert("Can't open \(url.lastPathComponent).")
             return
         }
-        guard data.count <= Doc.maxFile else {
-            alert("\(url.lastPathComponent) is \(data.count >> 20) MB. lide opens files up to \(Doc.maxFile >> 20) MB.")
-            return
-        }
-        // first chunk now (the rest streams in), invalid UTF-8 shows as U+FFFD instead of refusing the file
-        let firstEnd = Doc.cut(data, from: 0, max: Doc.firstChunk)
-        let text = Doc.decode(data, 0..<firstEnd) as String
+        // first chunk now (the rest streams in). Plain reads, not mmap: a file that changes while loading cannot crash us.
+        let head = (try? fh.read(upToCount: Doc.firstChunk)) ?? Data()
+        let whole = head.count < Doc.firstChunk
+        let firstEnd = whole ? head.count : Doc.cutEnd(head)
+        let (text, valid) = Doc.decode(Data(head.prefix(firstEnd)))
         trace("  read \(firstEnd) bytes", since: t0)
         let t1 = Date()
-        let d = Doc(url: url, text: text)
-        d.large = data.count > Doc.largeBytes
+        let d = Doc(url: url, text: text as String)
+        d.large = size > Doc.largeBytes
+        if !valid { d.markInvalid() }
         trace("  Doc init", since: t1)
         d.textView.delegate = self
         d.onScroll = { [weak self, weak d] in
             guard let self, let d else { return }
-            if d.isLarge && !d.viewportInside(d.painted) { self.paint(d) }
+            if (d.isLarge || d.syntax.ts != nil) && !d.viewportInside(d.painted) { self.paint(d) }
             if !d.viewportInside(d.tokenRange) { // new LSP tokens for the new window, once scrolling settles
                 d.scrollWork?.cancel()
                 let w = DispatchWorkItem { [weak d] in if let d { d.lsp?.refreshTokens(d) } }
@@ -458,17 +458,19 @@ final class EditorArea: NSObject, NSTextViewDelegate {
         show(d)
         trace("  show", since: t2)
         paint(d)
-        if firstEnd < data.count {
-            d.stream(data, from: firstEnd) { [weak self, weak d] in if let self, let d { self.finishLoad(d, repaint: true) } }
+        if whole {
+            try? fh.close()
+            finishLoad(d)
         } else {
-            finishLoad(d, repaint: false)
+            d.stream(fh, carry: Data(head.suffix(from: head.startIndex + firstEnd))) { [weak self, weak d] in if let self, let d { self.finishLoad(d) } }
         }
     }
 
     /// Everything that must not run on half a file: LSP open, git bars, the full paint.
-    private func finishLoad(_ d: Doc, repaint: Bool) {
-        if repaint { paint(d) }
-        if !d.large && !Bench.active { LSPHub.shared.attach(d) }
+    private func finishLoad(_ d: Doc) {
+        if let why = d.readOnlyReason { alert("\(d.url.lastPathComponent) is \(why), so it is open read-only and will not be saved.") }
+        if d.hasGrammar { d.startSyntax { [weak self, weak d] in if let self, let d { self.paint(d) } } } else { paint(d) }
+        if !d.large && d.readOnlyReason == nil && !Bench.active { LSPHub.shared.attach(d) }
         loadBase(d)
     }
 
@@ -538,9 +540,11 @@ final class EditorArea: NSObject, NSTextViewDelegate {
         updateTabs()
     }
 
-    /// Color the whole file, or for large files only the lines around the screen.
+    /// Colors for md, json, yaml (regex). Whole file, or for large files only the lines around the screen.
     /// The regex runs off the main thread when the range is big; colors are applied on main.
+    /// Languages with a grammar go through paintSyntax.
     func paint(_ d: Doc) {
+        if d.lang?.pack.ts != nil { paintSyntax(d); return }
         guard let ts = d.textView.textStorage else { return }
         let t0 = Date()
         let range = d.isLarge ? d.paintWindow() : NSRange(location: 0, length: ts.length)
@@ -568,6 +572,36 @@ final class EditorArea: NSObject, NSTextViewDelegate {
         }
     }
 
+    /// Tree-sitter colors, on main: the lines around the screen, or after an edit only the changed lines in view.
+    /// LSP semantic tokens go on top. Not ready yet (first parse running) or large file: plain text.
+    private func paintSyntax(_ d: Doc) {
+        guard let t = d.syntax.ts, let lm = d.textView.layoutManager else { return }
+        let t0 = Date()
+        let length = d.textView.textStorage!.length
+        let ranges: [NSRange]
+        if d.syntax.repaint.isEmpty {
+            let w = d.paintWindow(margin: 3000)
+            d.painted = w
+            ranges = [w]
+        } else {
+            ranges = d.takeRepaint()
+        }
+        let pal = Style.pal(d.textView.effectiveAppearance)
+        var cache: [String: NSColor] = [:]
+        for r in ranges {
+            lm.removeTemporaryAttribute(.foregroundColor, forCharacterRange: r)
+            for (cr, name) in t.highlight(r) where NSMaxRange(cr) <= length {
+                let c = cache[name] ?? pal.color(for: name)
+                cache[name] = c
+                lm.addTemporaryAttribute(.foregroundColor, value: c, forCharacterRange: cr)
+            }
+            for (tr, tt) in d.tokens where tr.location >= r.location && NSMaxRange(tr) <= NSMaxRange(r) {
+                if let c = captureForToken(tt).flatMap(pal.known) { lm.addTemporaryAttribute(.foregroundColor, value: c, forCharacterRange: tr) }
+            }
+        }
+        trace("  syntax paint \(ranges.map(\.length)) of \(length) chars", since: t0)
+    }
+
     // MARK: text view delegate
 
     func textDidChange(_ n: Notification) {
@@ -579,11 +613,12 @@ final class EditorArea: NSObject, NSTextViewDelegate {
         if Prefs.indentGuides { d.textView.setNeedsDisplay(d.textView.visibleRect) } // guides on nearby blank lines depend on this line
         let length = d.textView.textStorage!.length
         if length <= 100_000 { diffMarks(d) } // cheap: diff now (off main), no wait
+        if d.lang?.pack.ts != nil { paint(d) } // tree-sitter already reparsed in didProcessEditing: recolor the changed lines now
         d.pending?.cancel()
         let work = DispatchWorkItem { [weak self, weak d] in
             guard let self, let d else { return }
-            self.paint(d)
-            LSPHub.shared.changed(d)
+            if d.lang?.pack.ts == nil || !d.syntax.repaint.isEmpty { self.paint(d) }
+            d.lsp?.refreshTokens(d) // edits already went to the server one by one; this only asks for new colors
             d.gutter?.updateThickness()
             if length > 100_000 && length <= 1_000_000 { self.diffMarks(d) }
         }
@@ -620,6 +655,7 @@ final class EditorArea: NSObject, NSTextViewDelegate {
         for (i, d) in docs.enumerated() {
             var name = names[i]
             if names.filter({ $0 == name }).count > 1 { name = d.url.deletingLastPathComponent().lastPathComponent + "/" + name }
+            if d.readOnlyReason != nil { name += " (read-only)" }
             let title = NSButton(title: "", target: self, action: #selector(tabClicked(_:)))
             let close = NSButton(title: "×", target: self, action: #selector(tabClose(_:)))
             for b in [title, close] { b.isBordered = false; b.tag = i }
@@ -683,6 +719,7 @@ final class EditorArea: NSObject, NSTextViewDelegate {
     @discardableResult
     private func save(_ d: Doc) -> Bool {
         guard d.loaded else { alert("\(d.url.lastPathComponent) is still loading."); return false }
+        if let why = d.readOnlyReason { alert("\(d.url.lastPathComponent) is read-only: \(why). Saving would change the file's bytes."); return false }
         do {
             try d.textView.string.write(to: d.url, atomically: true, encoding: .utf8)
             d.dirty = false
