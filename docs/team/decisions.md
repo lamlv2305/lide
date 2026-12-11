@@ -31,3 +31,8 @@
 - Chosen: keep (baseline behavior). GUI apps launched from Dock get a minimal PATH; these are the standard install dirs of the user's own tools. All entries absolute, sanitized (no project dirs), no downloads. "Only on PATH" = user-installed servers, not fetched by lide.
 - Rejected: strict env PATH only (servers often not found when launched from Dock/Spotlight).
 - Risks accepted: a binary in those dirs shadows nothing in PATH (they come after PATH). Who: leader; human may override.
+
+## 2026-12-11 Accept ~40 ms first-layout stall on 2 MB TS open
+- Chosen: quick prefix colors on visible screen only (first colors ~47 ms, stall 37-44 ms, under the 50 ms spec limit).
+- Rejected: delaying quick colors until load done (first colors ~120 ms, misses 100 ms target).
+- Risks accepted: ~17 ms is AppKit first layout of colored text; margins thin under machine load (bench-edit p95 ~12 ms quiet, up to ~16-19 ms at load 6). Who: leader.
