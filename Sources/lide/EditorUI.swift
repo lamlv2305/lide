@@ -1,0 +1,777 @@
+import AppKit
+
+// Editor UI glue: find bar, diagnostics, go to definition, hover, completion, status. Everything LSP-related here is async,
+// never blocks main, and drops a reply when the doc changed or the pointer/caret moved on.
+
+extension NSAttributedString.Key { static let lideDiag = NSAttributedString.Key("lide.diagnostic") }
+
+/// One diagnostic over a run of text, kept as a layout-manager temporary attribute so it follows edits.
+final class DiagMark: NSObject {
+    let severity: Int
+    let message: String
+    init(_ severity: Int, _ message: String) { self.severity = severity; self.message = message }
+}
+
+extension Pal {
+    func severity(_ s: Int) -> NSColor { s == 1 ? error : s == 2 ? warn : s == 3 ? info : hint }
+}
+
+final class EditorUIState {
+    // find
+    var matches: [NSRange] = []
+    var findToken = 0
+    var findPainted = NSRange(location: 0, length: 0)
+    var findWork: DispatchWorkItem?
+    // hover
+    var hover: HoverPopover?
+    var hoverTimer: Timer?
+    var hoverToken = 0
+    var hoverText: String? // what the popover shows (tests)
+    // completion
+    var list: CompletionList?
+    var items: [LSPCompletionItem] = []
+    var shown: [LSPCompletionItem] = []
+    var wordStart = 0
+    var incomplete = false
+    var compToken = 0
+}
+
+// MARK: text helpers
+
+extension Doc {
+    /// Character offset of an LSP position, clamped to its line.
+    func offset(line: Int, col: Int) -> Int {
+        let s = starts
+        guard !s.isEmpty else { return 0 }
+        let l = min(max(line, 0), s.count - 1)
+        let end = l + 1 < s.count ? s[l + 1] - 1 : ns.length
+        return min(s[l] + max(col, 0), max(end, s[l]))
+    }
+
+    func nsRange(_ r: LSPRange) -> NSRange {
+        let a = offset(line: r.start.line, col: r.start.col), b = offset(line: r.end.line, col: r.end.col)
+        return NSRange(location: a, length: max(0, b - a))
+    }
+
+    /// Worst severity per line, for the gutter dots, from the marks inside chars.
+    func diagLines(in chars: NSRange) -> [Int: Int] {
+        guard let lm = textView.layoutManager, chars.length > 0 else { return [:] }
+        let s = starts
+        var out: [Int: Int] = [:]
+        var i = chars.location
+        while i < NSMaxRange(chars) {
+            var run = NSRange(location: 0, length: 0)
+            if let m = lm.temporaryAttribute(.lideDiag, atCharacterIndex: i, longestEffectiveRange: &run, in: chars) as? DiagMark {
+                let l0 = Doc.lineIndex(s, run.location), l1 = Doc.lineIndex(s, max(run.location, NSMaxRange(run) - 1))
+                for l in l0...l1 { out[l] = min(out[l] ?? 9, m.severity) }
+            }
+            i = max(NSMaxRange(run), i + 1)
+        }
+        return out
+    }
+
+    func diagMark(at i: Int) -> DiagMark? {
+        guard i >= 0, i < ns.length else { return nil }
+        return textView.layoutManager?.temporaryAttribute(.lideDiag, atCharacterIndex: i, effectiveRange: nil) as? DiagMark
+    }
+
+    /// Caret/character box in text view coordinates.
+    func caretRect(_ loc: Int) -> NSRect {
+        let tv = textView, o = tv.textContainerOrigin
+        guard let lm = tv.layoutManager, ns.length > 0 else { return NSRect(x: o.x, y: o.y, width: 1, height: 18) }
+        let g = lm.glyphIndexForCharacter(at: min(loc, ns.length - 1))
+        let lf = lm.lineFragmentRect(forGlyphAt: g, effectiveRange: nil)
+        return NSRect(x: lf.minX + lm.location(forGlyphAt: g).x + o.x, y: lf.minY + o.y, width: 1, height: lf.height)
+    }
+
+    func isWordChar(at i: Int) -> Bool {
+        guard i >= 0, i < ns.length else { return false }
+        let c = ns.character(at: i)
+        return c == 95 || c == 36 || (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c > 127
+    }
+
+    func wordStart(_ caret: Int) -> Int {
+        var i = caret
+        while i > 0 && isWordChar(at: i - 1) { i -= 1 }
+        return i
+    }
+}
+
+/// Find options to matches. nil: the pattern does not compile.
+enum FindEngine {
+    static func regex(_ o: FindOptions) -> NSRegularExpression? {
+        guard !o.query.isEmpty else { return nil }
+        var p = o.regex ? o.query : NSRegularExpression.escapedPattern(for: o.query)
+        if o.wholeWord { p = "\\b(?:" + p + ")\\b" }
+        return try? NSRegularExpression(pattern: p, options: o.matchCase ? [] : [.caseInsensitive])
+    }
+
+    static func matches(_ s: NSString, _ o: FindOptions, limit: Int = 50_000) -> [NSRange]? {
+        guard let re = regex(o) else { return nil }
+        var out: [NSRange] = []
+        re.enumerateMatches(in: s as String, options: [], range: NSRange(location: 0, length: s.length)) { m, _, stop in
+            if let r = m?.range, r.length > 0 { out.append(r); if out.count >= limit { stop.pointee = true } }
+        }
+        return out
+    }
+}
+
+/// Completion rows: items whose label starts with what was typed first, then the ones that contain it.
+func completionFilter(_ items: [LSPCompletionItem], prefix: String, limit: Int = 200) -> [LSPCompletionItem] {
+    guard !prefix.isEmpty else { return Array(items.prefix(limit)) }
+    let p = prefix.lowercased()
+    var starts: [LSPCompletionItem] = [], rest: [LSPCompletionItem] = []
+    for it in items {
+        let l = it.label.lowercased()
+        if l.hasPrefix(p) { starts.append(it) } else if l.contains(p) { rest.append(it) }
+    }
+    return Array((starts + rest).prefix(limit))
+}
+
+/// Snippet placeholders with a default keep the default, bare ones go away. Plain text is left alone.
+func stripSnippet(_ s: String) -> String {
+    guard s.contains("$") else { return s }
+    var out = s.replacingOccurrences(of: #"\$\{\d+:([^}]*)\}"#, with: "$1", options: .regularExpression)
+    out = out.replacingOccurrences(of: #"\$\{\d+\}|\$\d+"#, with: "", options: .regularExpression)
+    return out
+}
+
+func languageName(_ l: Lang) -> String {
+    switch l {
+    case .go: "Go"
+    case .rust: "Rust"
+    case .js: "JavaScript"
+    case .jsx: "JSX"
+    case .ts: "TypeScript"
+    case .tsx: "TSX"
+    case .md: "Markdown"
+    case .json: "JSON"
+    case .yaml: "YAML"
+    }
+}
+
+// MARK: EditorArea: wiring
+
+/// Right-click on the tab bar: the menu is filled when it opens and acts on the active tab (the bar's hit test is private).
+extension EditorArea: NSMenuDelegate {
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.removeAllItems()
+        if let d = current {
+            let src = tabMenu(d)
+            for i in src.items { src.removeItem(i); menu.addItem(i) }
+        }
+    }
+}
+
+extension EditorArea {
+    func wireUI() {
+        let hub = LSPHub.shared
+        hub.onDiagnostics = { [weak self] url, list in self?.diagnostics(url, list) }
+        hub.onStatus = { [weak self] _, _ in self?.emitStatus() }
+        let m = NSMenu()
+        m.delegate = self
+        tabBar.menu = m
+        findBar.onChange = { [weak self] _ in self?.runFind() }
+        findBar.onNext = { [weak self] in self?.findNext() }
+        findBar.onPrev = { [weak self] in self?.findPrevious() }
+        findBar.onClose = { [weak self] in self?.closeFind() }
+    }
+
+    func wire(_ d: Doc) {
+        guard let tv = d.textView as? EditorTextView else { return }
+        tv.onFinder = { [weak self] tag in self?.finder(tag) }
+        tv.onKey = { [weak self, weak d] e in
+            guard let self, let d else { return false }
+            return self.handleKey(e, d)
+        }
+        tv.onCmdClick = { [weak self] i in self?.goToDefinition(at: i); return true }
+        tv.onHover = { [weak self] i in self?.hoverMoved(i) }
+    }
+
+    // contract for the command palette
+    func closeTab() { closeCurrent() }
+    func nextTab() { cycle(1) }
+    func prevTab() { cycle(-1) }
+
+    func openFile(_ url: URL, select: NSRange?) {
+        if let d = docs.first(where: { sameFile($0.url, url) }) { show(d) } else { open(url) }
+        guard let d = docs.first(where: { sameFile($0.url, url) }), let r = select else { return }
+        whenLoaded(d) { [weak d] in
+            guard let d else { return }
+            let r = NSIntersectionRange(r, NSRange(location: 0, length: d.ns.length))
+            d.textView.setSelectedRange(r)
+            d.textView.scrollRangeToVisible(r)
+        }
+    }
+
+    private func sameFile(_ a: URL, _ b: URL) -> Bool { a == b || a.resolvingSymlinksInPath().path == b.resolvingSymlinksInPath().path }
+
+    private func whenLoaded(_ d: Doc, _ tries: Int = 300, _ f: @escaping () -> Void) {
+        if d.loaded { f() } else if tries > 0 { DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) { [weak self] in self?.whenLoaded(d, tries - 1, f) } }
+    }
+
+    // MARK: status
+
+    func statusInfo() -> StatusInfo {
+        guard let d = current else { return StatusInfo() }
+        let p = d.position(d.textView.selectedRange().location)
+        var lsp = ""
+        if !d.large, let cmd = d.lang?.server?.cmd, let s = LSPHub.shared.statuses[cmd] {
+            switch s {
+            case .ready: lsp = cmd
+            case .starting: lsp = cmd + ": starting"
+            case .notFound: lsp = cmd + ": not found"
+            case .crashed: lsp = cmd + ": crashed"
+            }
+        }
+        return StatusInfo(errors: d.diagCounts.errors, warnings: d.diagCounts.warnings, line: (p["line"] ?? 0) + 1, col: (p["character"] ?? 0) + 1,
+                          lang: d.lang.map(languageName) ?? "Plain Text", lsp: lsp)
+    }
+
+    func emitStatus() { onStatus?(statusInfo()) }
+
+    func docShown(_ d: Doc) {
+        emitStatus()
+        if !findBar.isHidden { runFind() }
+    }
+
+    func selectionChanged(_ d: Doc) {
+        guard d === current else { return }
+        emitStatus()
+        if ui.list != nil { refilterCompletion(d) }
+    }
+
+    func textChanged(_ d: Doc) {
+        closeHover()
+        if ui.list != nil {
+            if ui.incomplete { triggerCompletion() } else { refilterCompletion(d) }
+        } else if NSApp?.currentEvent?.type == .keyDown, !d.large, d.lsp != nil {
+            let caret = d.textView.selectedRange().location
+            if caret > 0, d.ns.character(at: caret - 1) == 46 { triggerCompletion(trigger: ".") }
+            else if caret > 1, d.lang == .rust, d.ns.character(at: caret - 1) == 58, d.ns.character(at: caret - 2) == 58 { triggerCompletion(trigger: ":") }
+        }
+        if !findBar.isHidden {
+            ui.findWork?.cancel()
+            let w = DispatchWorkItem { [weak self] in self?.runFind() }
+            ui.findWork = w
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2, execute: w)
+        }
+    }
+
+    func closePopups() { closeHover(); closeCompletion() }
+
+    // MARK: diagnostics
+
+    private func diagnostics(_ url: URL, _ list: [LSPDiagnostic]) {
+        guard let d = docs.first(where: { sameFile($0.url, url) }) else { return }
+        applyDiagnostics(d, list)
+        if d === current { emitStatus() }
+    }
+
+    func applyDiagnostics(_ d: Doc, _ list: [LSPDiagnostic]) {
+        guard d.loaded, let lm = d.textView.layoutManager else { return }
+        let len = d.ns.length
+        lm.removeTemporaryAttribute(.lideDiag, forCharacterRange: NSRange(location: 0, length: len))
+        for dg in list.sorted(by: { $0.severity > $1.severity }) { // errors last, so they win where ranges overlap
+            var r = d.nsRange(dg.range)
+            if r.length == 0 { // empty range: the word starting there, else one character
+                var e = r.location
+                while d.isWordChar(at: e) { e += 1 }
+                r = e > r.location ? NSRange(location: r.location, length: e - r.location) : NSRange(location: min(r.location, max(len - 1, 0)), length: min(1, len))
+            }
+            r = NSIntersectionRange(r, NSRange(location: 0, length: len))
+            guard r.length > 0 else { continue }
+            lm.addTemporaryAttribute(.lideDiag, value: DiagMark(dg.severity, dg.message), forCharacterRange: r)
+        }
+        d.diagCounts = (list.filter { $0.severity == 1 }.count, list.filter { $0.severity == 2 }.count)
+        d.textView.needsDisplay = true
+        d.gutter?.needsDisplay = true
+    }
+
+    // MARK: find
+
+    func finder(_ tag: Int) {
+        switch tag {
+        case 2: findNext()
+        case 3: findPrevious()
+        case 7: // use selection for find
+            if let d = current { let s = d.textView.selectedRange(); if s.length > 0 { findBar.set(query: d.ns.substring(with: s)); if !findBar.isHidden { runFind() } } }
+        default: showFind() // 1 find, 12 replace (no replace yet)
+        }
+    }
+
+    func showFind() {
+        guard let d = current else { return }
+        if findBar.isHidden {
+            findBar.isHidden = false
+            findHeight.constant = Style.findH
+        }
+        let sel = d.textView.selectedRange()
+        if sel.length > 0, sel.length < 200 {
+            let s = d.ns.substring(with: sel)
+            if !s.contains("\n") { findBar.set(query: s) }
+        }
+        findBar.focus()
+        runFind()
+    }
+
+    func closeFind() {
+        guard !findBar.isHidden else { return }
+        ui.findToken += 1
+        if let d = current { clearMatchMarks(d) }
+        ui.matches = []
+        findBar.isHidden = true
+        findHeight.constant = 0
+        if let d = current { d.textView.window?.makeFirstResponder(d.textView) }
+    }
+
+    private func clearMatchMarks(_ d: Doc) {
+        let r = NSIntersectionRange(ui.findPainted, NSRange(location: 0, length: d.ns.length))
+        if r.length > 0 { d.textView.layoutManager?.removeTemporaryAttribute(.backgroundColor, forCharacterRange: r) }
+        ui.findPainted = NSRange(location: 0, length: 0)
+    }
+
+    func runFind() {
+        guard let d = current else { return }
+        ui.findToken += 1
+        let token = ui.findToken, opts = findBar.options
+        clearMatchMarks(d)
+        ui.matches = []
+        guard FindEngine.regex(opts) != nil, !d.large else { updateFindCount(); return } // large files: no list, next/previous search a window
+        let snap = d.ns.copy() as! NSString, mark = d.edits
+        DispatchQueue.global(qos: .userInitiated).async {
+            let found = FindEngine.matches(snap, opts) ?? []
+            DispatchQueue.main.async { [weak self, weak d] in
+                guard let self, let d, token == self.ui.findToken, d.edits == mark else { return }
+                self.ui.matches = found
+                self.paintMatches(d)
+                self.updateFindCount()
+            }
+        }
+    }
+
+    /// Match highlights (search match color, temporary attributes) for the lines in view and a margin.
+    func paintMatches(_ d: Doc) {
+        guard !findBar.isHidden, let lm = d.textView.layoutManager else { return }
+        clearMatchMarks(d)
+        let len = d.ns.length, v = d.visibleChars
+        let win = NSIntersectionRange(NSRange(location: max(0, v.location - 5000), length: v.length + 10_000), NSRange(location: 0, length: len))
+        var lo = 0, hi = ui.matches.count // first match that ends at or after win start
+        while lo < hi { let m = (lo + hi) / 2; if NSMaxRange(ui.matches[m]) < win.location { lo = m + 1 } else { hi = m } }
+        let color = Style.pal(d.textView.effectiveAppearance).searchMatch
+        var i = lo
+        while i < ui.matches.count, ui.matches[i].location < NSMaxRange(win) {
+            lm.addTemporaryAttribute(.backgroundColor, value: color, forCharacterRange: ui.matches[i])
+            i += 1
+        }
+        ui.findPainted = win
+    }
+
+    private func updateFindCount() {
+        guard let d = current else { return }
+        let sel = d.textView.selectedRange()
+        let idx = ui.matches.firstIndex { $0.location >= sel.location } ?? max(ui.matches.count - 1, 0)
+        findBar.setCount(current: min(idx + 1, ui.matches.count), total: ui.matches.count)
+    }
+
+    func findNext() { step(forward: true) }
+    func findPrevious() { step(forward: false) }
+
+    private func step(forward: Bool) {
+        guard let d = current else { return }
+        if findBar.isHidden { showFind(); return }
+        let sel = d.textView.selectedRange()
+        var target: NSRange?
+        if !ui.matches.isEmpty {
+            target = forward ? (ui.matches.first { $0.location >= NSMaxRange(sel) } ?? ui.matches.first)
+                             : (ui.matches.last { NSMaxRange($0) <= sel.location } ?? ui.matches.last)
+        } else if let re = FindEngine.regex(findBar.options) { // no list yet (still searching) or a large file: look in a window around the caret
+            let len = d.ns.length, span = 8 << 20
+            let from = min(NSMaxRange(sel), len)
+            let range = forward ? NSRange(location: from, length: min(span, len - from))
+                                : NSRange(location: max(0, sel.location - span), length: min(span, sel.location))
+            let ms = re.matches(in: d.ns as String, options: [], range: range).map(\.range).filter { $0.length > 0 }
+            target = forward ? ms.first : ms.last
+        }
+        guard let t = target else { return }
+        d.textView.setSelectedRange(t)
+        d.textView.scrollRangeToVisible(t)
+        d.textView.showFindIndicator(for: t)
+        updateFindCount()
+        paintMatches(d)
+    }
+
+    // MARK: definition
+
+    func goToDefinition() { goToDefinition(at: nil) }
+
+    func goToDefinition(at index: Int?) {
+        guard let d = current, d.loaded, !d.large, d.readOnlyReason == nil, let c = d.lsp else { return }
+        let p = d.position(min(index ?? d.textView.selectedRange().location, d.ns.length))
+        let ver = d.version
+        c.definition(url: d.url, line: p["line"] ?? 0, col: p["character"] ?? 0) { [weak self, weak d] locs in
+            guard let self, let d, self.current === d, d.version == ver, let t = locs.first else { return }
+            self.jump(to: t)
+        }
+    }
+
+    private func jump(to loc: LSPLocation) {
+        if let d = docs.first(where: { sameFile($0.url, loc.url) }) { show(d) } else { open(loc.url) }
+        guard let d = docs.first(where: { sameFile($0.url, loc.url) }) else { return }
+        whenLoaded(d) { [weak d] in
+            guard let d else { return }
+            let r = d.nsRange(loc.range)
+            d.textView.setSelectedRange(r)
+            d.textView.scrollRangeToVisible(r)
+            if r.length > 0 { d.textView.showFindIndicator(for: r) }
+            d.textView.window?.makeFirstResponder(d.textView)
+        }
+    }
+
+    // MARK: hover
+
+    func hoverMoved(_ i: Int?) {
+        closeHover()
+        guard let i else { return }
+        ui.hoverTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: false) { [weak self] _ in self?.showHover(at: i) }
+    }
+
+    func showHover() { showHover(at: current?.textView.selectedRange().location) }
+
+    func showHover(at index: Int?) {
+        guard let d = current, let index, d.loaded, !d.large, d.readOnlyReason == nil, index <= d.ns.length else { return }
+        ui.hoverToken += 1
+        let token = ui.hoverToken, ver = d.version
+        let diag = d.diagMark(at: index)?.message
+        let p = d.position(index)
+        let finish = { [weak self, weak d] (text: String?) in
+            guard let self, let d, token == self.ui.hoverToken, self.current === d, d.version == ver else { return }
+            let parts = [diag, text].compactMap { $0 }.filter { !$0.isEmpty }
+            if !parts.isEmpty { self.presentHover(parts.joined(separator: "\n\n"), at: index, d) }
+        }
+        if let c = d.lsp { c.hover(url: d.url, line: p["line"] ?? 0, col: p["character"] ?? 0) { finish($0) } } else { finish(nil) }
+    }
+
+    private func presentHover(_ text: String, at i: Int, _ d: Doc) {
+        let pop = HoverPopover(frame: .zero)
+        pop.set(text)
+        place(pop, below: d.caretRect(i), in: d)
+        ui.hover = pop
+        ui.hoverText = text
+    }
+
+    func closeHover() {
+        ui.hoverTimer?.invalidate()
+        ui.hoverTimer = nil
+        ui.hoverToken += 1
+        ui.hover?.removeFromSuperview()
+        ui.hover = nil
+        ui.hoverText = nil
+    }
+
+    /// Under the caret box, or above it when there is no room; always inside the editor area.
+    private func place(_ pop: NSView, below caret: NSRect, in d: Doc) {
+        let r = view.convert(caret, from: d.textView)
+        var y = r.minY - pop.frame.height - 2
+        if y < 4 { y = min(r.maxY + 2, max(view.bounds.height - pop.frame.height - 4, 4)) }
+        let x = min(max(r.minX, 4), max(view.bounds.width - pop.frame.width - 4, 4))
+        pop.frame.origin = NSPoint(x: x, y: y)
+        view.addSubview(pop, positioned: .above, relativeTo: nil)
+    }
+
+    // MARK: completion
+
+    func triggerCompletion() { triggerCompletion(trigger: nil) }
+
+    func triggerCompletion(trigger: String?) {
+        guard let d = current, d.loaded, !d.large, d.readOnlyReason == nil, let c = d.lsp else { return }
+        let caret = d.textView.selectedRange().location
+        let ws = d.wordStart(caret), p = d.position(caret)
+        ui.compToken += 1
+        let token = ui.compToken
+        c.completion(url: d.url, line: p["line"] ?? 0, col: p["character"] ?? 0, trigger: trigger) { [weak self, weak d] list in
+            guard let self, let d, token == self.ui.compToken, self.current === d else { return }
+            self.ui.items = list.items
+            self.ui.incomplete = list.isIncomplete
+            self.ui.wordStart = ws
+            self.refilterCompletion(d)
+        }
+    }
+
+    func refilterCompletion(_ d: Doc) {
+        let caret = d.textView.selectedRange().location
+        guard caret >= ui.wordStart, caret <= d.ns.length, d.textView.selectedRange().length == 0 else { closeCompletion(); return }
+        let prefix = d.ns.substring(with: NSRange(location: ui.wordStart, length: caret - ui.wordStart))
+        guard (ui.wordStart..<caret).allSatisfy({ d.isWordChar(at: $0) }) else { closeCompletion(); return }
+        ui.shown = completionFilter(ui.items, prefix: prefix)
+        guard !ui.shown.isEmpty else { closeCompletion(); return }
+        let pal = Style.pal(d.textView.effectiveAppearance)
+        let rows = ui.shown.map { ListRow(title: $0.label, hint: $0.detail ?? "", dot: pal.color(for: Self.kindCapture($0.kind))) }
+        let list: CompletionList
+        if let l = ui.list { list = l } else {
+            list = CompletionList(frame: .zero)
+            list.onPick = { [weak self] i in self?.acceptCompletion(i) }
+            ui.list = list
+        }
+        list.set(rows)
+        place(list, below: d.caretRect(ui.wordStart), in: d)
+    }
+
+    static func kindCapture(_ k: Int) -> String {
+        switch k {
+        case 2, 3, 4: "function"
+        case 5, 10: "property"
+        case 7, 8, 9, 13, 22, 25: "type"
+        case 14: "keyword"
+        case 15: "string"
+        case 20, 21: "constant"
+        default: "variable"
+        }
+    }
+
+    func acceptCompletion(_ i: Int) {
+        guard let d = current, i >= 0, i < ui.shown.count else { return }
+        let it = ui.shown[i]
+        let caret = d.textView.selectedRange().location
+        var r = NSRange(location: ui.wordStart, length: max(0, caret - ui.wordStart))
+        var text = it.insertText
+        if let e = it.edit { r = d.nsRange(e.range); text = e.newText }
+        closeCompletion()
+        r = NSIntersectionRange(r, NSRange(location: 0, length: d.ns.length))
+        d.textView.insertText(stripSnippet(text), replacementRange: r)
+    }
+
+    func closeCompletion() {
+        ui.compToken += 1
+        ui.list?.removeFromSuperview()
+        ui.list = nil
+        ui.items = []
+        ui.shown = []
+    }
+
+    // MARK: keys
+
+    /// Returns true when the key was ours. Completion takes up/down/Tab/Enter/Esc only while its list is open.
+    func handleKey(_ e: NSEvent, _ d: Doc) -> Bool {
+        let flags = e.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        let ctrl = flags.contains(.control), opt = flags.contains(.option), cmd = flags.contains(.command)
+        switch e.keyCode {
+        case 53: // Esc; Opt-Esc asks for completion (Ctrl-Space is often taken by input switching)
+            if opt { triggerCompletion(); return true }
+            if ui.list != nil { closeCompletion(); return true }
+            if ui.hover != nil { closeHover(); return true }
+            if !findBar.isHidden { closeFind(); return true }
+            return false
+        case 49 where ctrl && !cmd: triggerCompletion(); return true
+        case 111: goToDefinition(); return true // F12
+        case 2 where ctrl && opt: goToDefinition(); return true // Ctrl-Opt-D
+        case 126 where ui.list != nil: ui.list?.move(-1); return true
+        case 125 where ui.list != nil: ui.list?.move(1); return true
+        case 48 where ui.list != nil, 36 where ui.list != nil, 76 where ui.list != nil: ui.list?.pick(); return true
+        default: return false
+        }
+    }
+}
+
+// MARK: --ui-check
+
+/// Per language: code with a declaration and a use, and an error to type in.
+private func uiPlan(_ ext: String) -> (name: String, helper: String, bad: String)? {
+    switch ext {
+    case "go": ("lideCheckTarget", "\nfunc lideCheckTarget() int { return 1 }\n\nfunc lideCheckUse() int { return lideCheckTarget() }\n", "\nvar lideBad int = \"s\"\n")
+    case "ts", "tsx", "mts", "cts": ("lideCheckTarget", "\nfunction lideCheckTarget(): number { return 1 }\n\nfunction lideCheckUse(): number { return lideCheckTarget() }\n", "\nconst lideBad: number = \"s\";\n")
+    case "js", "jsx", "mjs", "cjs": ("lideCheckTarget", "\nfunction lideCheckTarget() { return 1 }\n\nfunction lideCheckUse() { return lideCheckTarget() }\n", "\nconst lideBad = ;\n")
+    case "rs": ("lide_check_target", "\nfn lide_check_target() -> i32 { 1 }\n\nfn lide_check_use() -> i32 { lide_check_target() }\n", "\nfn lide_bad() { let _x: i32 = \"s\"; }\n")
+    default: nil
+    }
+}
+
+/// lide --ui-check <file>: the editor UI against a real language server, offscreen, no activation. The file is only edited in memory.
+/// Prints one line per feature; returns the exit code (0 unless something FAILed).
+func runUICheck(path: String) -> Int32 {
+    var fails = 0
+    func report(_ feature: String, _ ok: Bool, _ detail: String) { print("\(feature): \(ok ? "OK" : "FAIL") \(detail)"); if !ok { fails += 1 } }
+    func wait(_ secs: Double, _ cond: () -> Bool) -> Bool {
+        let end = Date().addingTimeInterval(secs)
+        while !cond() {
+            if Date() > end { return false }
+            RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.02))
+        }
+        return true
+    }
+    func skipAll(_ why: String) -> Int32 { for f in ["diagnostics", "definition", "hover", "completion"] { print("\(f): SKIPPED (\(why))") }; return 0 }
+
+    let src = URL(fileURLWithPath: path).standardizedFileURL
+    guard let plan = uiPlan(src.pathExtension.lowercased()) else { return skipAll("no check plan for .\(src.pathExtension)") }
+    _ = NSApplication.shared
+    NSApplication.shared.setActivationPolicy(.prohibited)
+    Bench.active = false
+    let hub = LSPHub.shared
+    hub.reset(root: src.deletingLastPathComponent())
+    let area = EditorArea()
+    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 700), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+    window.appearance = NSAppearance(named: .darkAqua)
+    window.contentView = area.view
+    window.contentView?.layoutSubtreeIfNeeded()
+    var status: StatusInfo?
+    area.onStatus = { status = $0 }
+    hub.resolvePath()
+    area.open(src)
+    guard let d = area.current, wait(10, { d.loaded }) else { print("FAIL could not open \(path)"); return 1 }
+    guard let cmd = d.lang?.server?.cmd else { return skipAll("no language server for this file type") }
+    _ = wait(30) { hub.statuses[cmd] != nil && hub.statuses[cmd] != .starting }
+    switch hub.statuses[cmd] {
+    case .notFound?: return skipAll("\(cmd) not found on PATH")
+    case .ready?: break
+    default: print("FAIL \(cmd) did not start"); hub.shutdown(); return 1
+    }
+    let tv = d.textView, ns = d.ns, lm = tv.layoutManager!
+    window.makeFirstResponder(tv)
+
+    // real edits through the text view, like typing; the file on disk is never written
+    func type(_ s: String) {
+        let end = NSRange(location: d.ns.length, length: 0)
+        tv.setSelectedRange(end)
+        tv.insertText(s, replacementRange: end)
+    }
+    let base = ns.length
+    type(plan.helper)
+    let declName = ns.range(of: plan.name, range: NSRange(location: base, length: ns.length - base))
+    let use = ns.range(of: plan.name + "()", options: .backwards)
+    _ = wait(1.5) { false } // let the server see the helper before the error
+    let badAt = ns.length
+    type(plan.bad)
+
+    // diagnostics: marks (the squiggle attribute) over the bad code, a gutter dot, counts in the status
+    let gotDiag = wait(30) { d.diagCounts.errors > 0 }
+    var marked = false
+    var i = badAt
+    while i < ns.length { var run = NSRange(location: 0, length: 0); if lm.temporaryAttribute(.lideDiag, atCharacterIndex: i, longestEffectiveRange: &run, in: NSRange(location: 0, length: ns.length)) is DiagMark { marked = true; break }; i = max(NSMaxRange(run), i + 1) }
+    let dots = d.diagLines(in: NSRange(location: 0, length: ns.length))
+    area.emitStatus()
+    report("diagnostics", gotDiag && marked && !dots.isEmpty && (status?.errors ?? 0) > 0,
+           gotDiag ? "\(d.diagCounts.errors) error(s), squiggle attribute: \(marked), gutter dots: \(dots.count), status errors: \(status?.errors ?? -1), lsp: \(status?.lsp ?? "")" : "no error in 30 s")
+
+    // definition from the use to the declaration
+    tv.setSelectedRange(NSRange(location: use.location + 2, length: 0))
+    area.goToDefinition()
+    let jumped = wait(30) { tv.selectedRange() == declName }
+    report("definition", jumped, jumped ? "selected \(plan.name) at \(declName.location)" : "selection stayed at \(tv.selectedRange())")
+
+    // hover on the use
+    area.closeHover()
+    tv.setSelectedRange(NSRange(location: use.location + 2, length: 0))
+    area.showHover()
+    let hovered = wait(30) { area.ui.hoverText != nil }
+    report("hover", hovered && !(area.ui.hoverText ?? "").isEmpty, hovered ? area.ui.hoverText!.prefix(60).replacingOccurrences(of: "\n", with: " ") : "no popover in 30 s")
+    area.closeHover()
+
+    // completion inside the name of the use; Esc closes it; Tab on a typed prefix inserts the name
+    tv.setSelectedRange(NSRange(location: use.location + (plan.name as NSString).length - 3, length: 0))
+    area.triggerCompletion()
+    let listed = wait(30) { area.ui.list != nil && !area.ui.shown.isEmpty }
+    let hasName = area.ui.shown.contains { $0.label.contains(plan.name) }
+    area.closeCompletion()
+    let partial = "_ = " + String(plan.name.prefix(plan.name.count - 3)), at = use.location
+    tv.insertText(partial + "; ", replacementRange: NSRange(location: at, length: 0))
+    tv.setSelectedRange(NSRange(location: at + (partial as NSString).length, length: 0))
+    area.triggerCompletion()
+    let again = wait(30) { area.ui.list != nil && !area.ui.shown.isEmpty }
+    if again { area.ui.list?.pick() }
+    let line = d.ns.substring(with: d.ns.lineRange(for: NSRange(location: at, length: 0))).trimmingCharacters(in: .whitespacesAndNewlines)
+    report("completion", listed && hasName && again && line.contains("_ = " + plan.name), listed ? "list has \(plan.name): \(hasName); Tab on '\(partial)' -> '\(line.suffix(70))'" : "no list in 30 s")
+
+    // find bar: opens, counts, steps
+    area.showFind()
+    area.findBar.set(query: plan.name)
+    area.runFind()
+    let found = wait(10) { area.ui.matches.count >= 2 }
+    tv.setSelectedRange(NSRange(location: 0, length: 0))
+    area.findNext()
+    report("find", found && tv.selectedRange().length == (plan.name as NSString).length, "\(area.ui.matches.count) matches, next selects \(tv.selectedRange())")
+    area.closeFind()
+
+    hub.shutdown()
+    return fails > 0 ? 1 : 0
+}
+
+// MARK: self-test
+
+func editorUISelfTest() {
+    func spin(_ secs: Double, until ok: () -> Bool) {
+        let end = Date(timeIntervalSinceNow: secs)
+        while !ok() && Date() < end { RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.01)) }
+    }
+    // diagnostic marks are temporary attributes and move with edits
+    let doc = Doc(url: URL(fileURLWithPath: "/tmp/ui.go"), text: "package x\n\nvar a = 1\nvar b = 2\n")
+    let target = doc.ns.range(of: "b")
+    doc.textView.layoutManager!.addTemporaryAttribute(.lideDiag, value: DiagMark(1, "m"), forCharacterRange: target)
+    doc.textView.textStorage!.replaceCharacters(in: NSRange(location: 0, length: 0), with: "// c\n")
+    precondition(doc.diagMark(at: target.location + 5)?.message == "m" && doc.diagMark(at: target.location) == nil, "squiggle follows an edit above it")
+    precondition(doc.diagLines(in: NSRange(location: 0, length: doc.ns.length)) == [4: 1], "gutter line of the mark: \(doc.diagLines(in: NSRange(location: 0, length: doc.ns.length)))")
+    // LSP positions: UTF-16 columns, clamped to the line
+    let u16 = Doc(url: URL(fileURLWithPath: "/tmp/u.go"), text: "a\u{1F600}b\nxyz")
+    precondition(u16.nsRange(LSPRange(start: LSPPosition(line: 0, col: 1), end: LSPPosition(line: 0, col: 3))) == NSRange(location: 1, length: 2), "emoji is two columns")
+    precondition(u16.offset(line: 0, col: 99) == 4 && u16.offset(line: 9, col: 1) == 6 && u16.offset(line: 1, col: 2) == 7, "clamped positions")
+    // find options
+    let text = "Foo foo food\nfoo" as NSString
+    func count(_ q: String, case c: Bool = false, word: Bool = false, re: Bool = false) -> Int? {
+        FindEngine.matches(text, FindOptions(query: q, matchCase: c, wholeWord: word, regex: re))?.count
+    }
+    precondition(count("foo") == 4 && count("foo", case: true) == 3 && count("foo", word: true) == 3 && count("fo+d", re: true) == 1, "find options")
+    precondition(count("(", re: true) == nil && count("") == nil && count("a.c") == 0, "bad regex, empty query, literal dot")
+    // completion list
+    func item(_ l: String) -> LSPCompletionItem { LSPCompletionItem(label: l, kind: 3, detail: nil, insertText: l, edit: nil, sortText: l) }
+    precondition(completionFilter([item("Print"), item("fmt"), item("sprint")], prefix: "pri").map(\.label) == ["Print", "sprint"], "starts-with first")
+    precondition(stripSnippet("foo(${1:a}, ${2:b})$0") == "foo(a, b)" && stripSnippet("plain") == "plain", "snippets")
+    // the editor area: keys, find routing, status, tabs
+    Bench.active = true
+    let url = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("lide-ui-\(getpid()).txt")
+    try? "foo bar foo\n".write(to: url, atomically: true, encoding: .utf8)
+    defer { try? FileManager.default.removeItem(at: url) }
+    let area = EditorArea()
+    var status: StatusInfo?
+    area.onStatus = { status = $0 }
+    area.open(url)
+    let d = area.current!, tv = d.textView
+    precondition(area.tabBar.tabs.count == 1 && area.tabBar.active == 0 && area.tabBar.tabs[0].title == url.lastPathComponent, "tab shown")
+    tv.setSelectedRange(NSRange(location: 6, length: 0))
+    precondition(status?.line == 1 && status?.col == 7 && status?.lang == "Plain Text", "status on selection: \(String(describing: status))")
+    func key(_ code: UInt16, _ flags: NSEvent.ModifierFlags = []) -> NSEvent {
+        NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: 0, context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: code)!
+    }
+    for k: UInt16 in [48, 36, 125, 126, 53] { precondition(!area.handleKey(key(k), d), "key \(k) passes through while completion is closed") }
+    tv.setSelectedRange(NSRange(location: 0, length: 0))
+    area.ui.items = [item("alpha"), item("alps"), item("beta")]
+    area.ui.wordStart = 0
+    area.refilterCompletion(d)
+    precondition(area.ui.list != nil && area.ui.shown.count == 3, "list open")
+    precondition(area.handleKey(key(125), d) && area.ui.list!.selected == 1 && area.handleKey(key(126), d) && area.ui.list!.selected == 0, "up/down move")
+    precondition(area.handleKey(key(53), d) && area.ui.list == nil, "Esc closes the list")
+    area.ui.items = [item("alpha"), item("alps")]
+    area.refilterCompletion(d)
+    precondition(area.handleKey(key(48), d) && area.ui.list == nil && d.ns.hasPrefix("alphafoo bar"), "Tab accepts: \(d.ns)")
+    precondition(area.handleKey(key(49, .control), d) && area.handleKey(key(111), d), "Ctrl-Space and F12 are ours (no server: nothing happens)")
+    let menu = NSMenuItem(title: "Find", action: #selector(NSResponder.performTextFinderAction(_:)), keyEquivalent: "")
+    precondition((tv as! EditorTextView).validateUserInterfaceItem(menu), "Cmd-F menu items stay enabled")
+    menu.tag = 1
+    tv.performTextFinderAction(menu)
+    precondition(!area.findBar.isHidden, "tag 1 shows the find bar")
+    area.findBar.set(query: "foo")
+    area.runFind()
+    spin(5) { area.ui.matches.count == 2 }
+    precondition(area.ui.matches.count == 2, "two matches")
+    func press(_ tag: Int) { menu.tag = tag; tv.performTextFinderAction(menu) }
+    tv.setSelectedRange(NSRange(location: 0, length: 0))
+    press(2); precondition(tv.selectedRange() == area.ui.matches[0], "next -> first")
+    press(2); precondition(tv.selectedRange() == area.ui.matches[1], "next -> second")
+    press(2); precondition(tv.selectedRange() == area.ui.matches[0], "next wraps")
+    press(3); precondition(tv.selectedRange() == area.ui.matches[1], "previous wraps")
+    precondition(area.handleKey(key(53), d) && area.findBar.isHidden, "Esc closes the find bar")
+    // indent guides follow the appearance
+    tv.appearance = NSAppearance(named: .aqua)
+    precondition((tv as! EditorTextView).guideColor.usingColorSpace(.genericGray)!.whiteComponent < 0.5, "guides are dark on a light editor")
+    tv.appearance = NSAppearance(named: .darkAqua)
+    precondition((tv as! EditorTextView).guideColor.usingColorSpace(.genericGray)!.whiteComponent > 0.5, "guides are light on a dark editor")
+    print("editor ui selftest ok")
+}

@@ -223,5 +223,6 @@ func syntaxSelfTest() {
     precondition(d3.loaded && d3.readOnlyReason == nil, "file shrank during load")
     let d4 = open("ok.txt", Data("héllo\n".utf8))
     precondition(d4.readOnlyReason == nil && d4.textView.isEditable, "valid UTF-8 stays editable")
+    editorUISelfTest()
     print("syntax selftest ok")
 }

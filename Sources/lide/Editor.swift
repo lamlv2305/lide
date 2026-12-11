@@ -44,6 +44,7 @@ final class Doc: NSObject, NSTextStorageDelegate {
     private(set) var loading = false // slices are appending: edit side effects off
     var readOnlyReason: String? // set when the file is not valid UTF-8: shown, never saved
     let syntax = SyntaxState()
+    var diagCounts = (errors: 0, warnings: 0) // from the last diagnostics the server published
     /// Tests and benches: called with every edit exactly like the LSP client is (range in new text, length change, new text of the range).
     var editHook: ((NSRange, Int, String) -> Void)?
     var editedAt = Date() // for --trace
@@ -153,8 +154,8 @@ final class Doc: NSObject, NSTextStorageDelegate {
         let tv = textView
         tv.isRichText = false
         tv.allowsUndo = true
-        tv.usesFindBar = true
-        tv.isIncrementalSearchingEnabled = true
+        tv.usesFindBar = false // the editor's own FindBar (EditorUI.swift) handles Cmd-F
+        tv.isIncrementalSearchingEnabled = false
         tv.isAutomaticQuoteSubstitutionEnabled = false
         tv.isAutomaticDashSubstitutionEnabled = false
         tv.isAutomaticTextReplacementEnabled = false
@@ -392,31 +393,41 @@ extension Doc {
 
 final class EditorArea: NSObject, NSTextViewDelegate {
     let view = NSView()
-    private let tabBar = NSStackView()
+    let tabBar = TabBar()
+    let findBar = FindBar()
     private let host = NSView()
     private(set) var docs: [Doc] = []
     var gitState: (URL) -> GitState? = { _ in nil }
     var onSaved: () -> Void = {}
+    /// Fired on selection change, doc switch, diagnostics change and LSP status change (t6b shows it in the status bar).
+    var onStatus: ((StatusInfo) -> Void)?
     private(set) var current: Doc?
+    let ui = EditorUIState() // find, hover and completion state (EditorUI.swift)
+    var findHeight: NSLayoutConstraint!
 
     override init() {
         super.init()
-        tabBar.orientation = .horizontal
-        tabBar.spacing = 1
-        tabBar.alignment = .centerY
-        tabBar.edgeInsets = NSEdgeInsets(top: 0, left: 4, bottom: 0, right: 4)
-        for v in [tabBar, host] { v.translatesAutoresizingMaskIntoConstraints = false; view.addSubview(v) }
+        findBar.isHidden = true
+        for v in [tabBar, findBar, host] { v.translatesAutoresizingMaskIntoConstraints = false; view.addSubview(v) }
+        findHeight = findBar.heightAnchor.constraint(equalToConstant: 0)
         NSLayoutConstraint.activate([
             tabBar.topAnchor.constraint(equalTo: view.topAnchor),
             tabBar.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            tabBar.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor),
-            tabBar.heightAnchor.constraint(equalToConstant: 30),
-            host.topAnchor.constraint(equalTo: tabBar.bottomAnchor),
+            tabBar.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            tabBar.heightAnchor.constraint(equalToConstant: Style.tabH),
+            findBar.topAnchor.constraint(equalTo: tabBar.bottomAnchor),
+            findBar.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            findBar.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            findHeight,
+            host.topAnchor.constraint(equalTo: findBar.bottomAnchor),
             host.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             host.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             host.bottomAnchor.constraint(equalTo: view.bottomAnchor),
         ])
+        tabBar.onSelect = { [weak self] i in if let self, i < self.docs.count { self.show(self.docs[i]) } }
+        tabBar.onClose = { [weak self] i in if let self, i < self.docs.count { self.close(self.docs[i]) } }
         LSPHub.shared.onTokens = { [weak self] d in self?.paint(d) }
+        wireUI()
     }
 
     func open(_ url: URL) {
@@ -443,9 +454,11 @@ final class EditorArea: NSObject, NSTextViewDelegate {
         if !valid { d.markInvalid() }
         trace("  Doc init", since: t1)
         d.textView.delegate = self
+        wire(d)
         d.onScroll = { [weak self, weak d] in
             guard let self, let d else { return }
             if (d.isLarge || d.syntax.ts != nil) && !d.viewportInside(d.painted) { self.paint(d) }
+            if d === self.current { self.paintMatches(d) }
             if !d.viewportInside(d.tokenRange) { // new LSP tokens for the new window, once scrolling settles
                 d.scrollWork?.cancel()
                 let w = DispatchWorkItem { [weak d] in if let d { d.lsp?.refreshTokens(d) } }
@@ -520,9 +533,14 @@ final class EditorArea: NSObject, NSTextViewDelegate {
         d.textView.showFindIndicator(for: r)
     }
 
-    func textViewDidChangeSelection(_ n: Notification) { doc(n.object)?.gutter?.needsDisplay = true }
+    func textViewDidChangeSelection(_ n: Notification) {
+        guard let d = doc(n.object) else { return }
+        d.gutter?.needsDisplay = true
+        selectionChanged(d)
+    }
 
-    private func show(_ d: Doc) {
+    func show(_ d: Doc) {
+        if current !== d { closePopups() }
         host.subviews.forEach { $0.removeFromSuperview() }
         d.scroll.frame = host.bounds
         d.scroll.autoresizingMask = [.width, .height]
@@ -538,6 +556,7 @@ final class EditorArea: NSObject, NSTextViewDelegate {
         current = d
         d.textView.window?.makeFirstResponder(d.textView)
         updateTabs()
+        docShown(d)
     }
 
     /// Colors for md, json, yaml (regex). Whole file, or for large files only the lines around the screen.
@@ -612,6 +631,7 @@ final class EditorArea: NSObject, NSTextViewDelegate {
         d.gutter?.needsDisplay = true
         if Prefs.indentGuides { d.textView.setNeedsDisplay(d.textView.visibleRect) } // guides on nearby blank lines depend on this line
         let length = d.textView.textStorage!.length
+        textChanged(d)
         if length <= 100_000 { diffMarks(d) } // cheap: diff now (off main), no wait
         if d.lang?.pack.ts != nil { paint(d) } // tree-sitter already reparsed in didProcessEditing: recolor the changed lines now
         d.pending?.cancel()
@@ -645,38 +665,24 @@ final class EditorArea: NSObject, NSTextViewDelegate {
         return true
     }
 
-    private func doc(_ obj: Any?) -> Doc? { docs.first { $0.textView === obj as AnyObject } }
+    func doc(_ obj: Any?) -> Doc? { docs.first { $0.textView === obj as AnyObject } }
 
     // MARK: tabs
 
     func updateTabs() {
-        tabBar.arrangedSubviews.forEach { $0.removeFromSuperview() }
         let names = docs.map { $0.url.lastPathComponent }
-        for (i, d) in docs.enumerated() {
+        tabBar.tabs = docs.enumerated().map { i, d in
             var name = names[i]
             if names.filter({ $0 == name }).count > 1 { name = d.url.deletingLastPathComponent().lastPathComponent + "/" + name }
             if d.readOnlyReason != nil { name += " (read-only)" }
-            let title = NSButton(title: "", target: self, action: #selector(tabClicked(_:)))
-            let close = NSButton(title: "×", target: self, action: #selector(tabClose(_:)))
-            for b in [title, close] { b.isBordered = false; b.tag = i }
-            let font = d === current ? NSFont.boldSystemFont(ofSize: NSFont.systemFontSize) : NSFont.systemFont(ofSize: NSFont.systemFontSize)
-            title.attributedTitle = NSAttributedString(string: (d.dirty ? "● " : "") + name,
-                                                       attributes: [.font: font, .foregroundColor: gitState(d.url)?.color ?? NSColor.labelColor])
-            let tab = NSStackView(views: [title, close])
-            let menu = tabMenu(d)
-            for v in [title, close, tab] as [NSView] { v.menu = menu } // right-click
-            tab.spacing = 4
-            tab.edgeInsets = NSEdgeInsets(top: 4, left: 10, bottom: 4, right: 6)
-            tab.wantsLayer = true
-            tab.layer?.cornerRadius = 5
-            tab.layer?.backgroundColor = d === current ? NSColor.controlAccentColor.withAlphaComponent(0.18).cgColor : nil
-            tabBar.addArrangedSubview(tab)
+            return TabItem(title: name, dirty: d.dirty, icon: Icons.icon(for: d.url, isDir: false, expanded: false))
         }
+        tabBar.active = docs.firstIndex { $0 === current } ?? -1
     }
 
     enum CloseWhich: Int { case this, others, right, all }
 
-    private func tabMenu(_ d: Doc) -> NSMenu {
+    func tabMenu(_ d: Doc) -> NSMenu {
         let m = NSMenu()
         for (title, which) in [("Close", CloseWhich.this), ("Close Others", .others), ("Close to the Right", .right), ("Close All", .all)] {
             let item = NSMenuItem(title: title, action: #selector(tabMenuPicked(_:)), keyEquivalent: "")
@@ -706,8 +712,6 @@ final class EditorArea: NSObject, NSTextViewDelegate {
         for x in list where !close(x) { return }
     }
 
-    @objc private func tabClicked(_ b: NSButton) { show(docs[b.tag]) }
-    @objc private func tabClose(_ b: NSButton) { close(docs[b.tag]) }
 
     func cycle(_ step: Int) {
         guard let c = current, let i = docs.firstIndex(where: { $0 === c }) else { return }
@@ -737,7 +741,7 @@ final class EditorArea: NSObject, NSTextViewDelegate {
     func closeCurrent() { if let c = current { close(c) } }
 
     @discardableResult
-    private func close(_ d: Doc) -> Bool {
+    func close(_ d: Doc) -> Bool {
         if d.dirty {
             let a = NSAlert()
             a.messageText = "Save changes to \(d.url.lastPathComponent)?"
@@ -752,6 +756,7 @@ final class EditorArea: NSObject, NSTextViewDelegate {
         }
         guard let i = docs.firstIndex(where: { $0 === d }) else { return true }
         d.cancelled = true
+        if d === current { closePopups() }
         LSPHub.shared.closed(d)
         docs.remove(at: i)
         if d === current {
