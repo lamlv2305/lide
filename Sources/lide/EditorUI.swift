@@ -168,6 +168,7 @@ extension EditorArea {
         let hub = LSPHub.shared
         hub.onDiagnostics = { [weak self] url, list in self?.diagnostics(url, list) }
         hub.onStatus = { [weak self] _, _ in self?.emitStatus() }
+        NotificationCenter.default.addObserver(forName: LSPHub.trustDidChange, object: hub, queue: .main) { [weak self] _ in self?.emitStatus() }
         let m = NSMenu()
         m.delegate = self
         tabBar.menu = m
@@ -216,12 +217,17 @@ extension EditorArea {
         guard let d = current else { return StatusInfo() }
         let p = d.position(d.textView.selectedRange().location)
         var lsp = ""
-        if !d.large, let cmd = d.lang?.server?.cmd, let s = LSPHub.shared.statuses[cmd] {
-            switch s {
-            case .ready: lsp = cmd
-            case .starting: lsp = cmd + ": starting"
-            case .notFound: lsp = cmd + ": not found"
-            case .crashed: lsp = cmd + ": crashed"
+        if !d.large, let st = LSPHub.shared.status(for: d) {
+            switch st {
+            case .restricted: lsp = "Restricted"
+            case .server(let s):
+                let cmd = d.lang?.server?.cmd ?? ""
+                switch s {
+                case .ready: lsp = cmd
+                case .starting: lsp = cmd + ": starting"
+                case .notFound: lsp = cmd + ": not found"
+                case .crashed: lsp = cmd + ": crashed"
+                }
             }
         }
         return StatusInfo(errors: d.diagCounts.errors, warnings: d.diagCounts.warnings, line: (p["line"] ?? 0) + 1, col: (p["character"] ?? 0) + 1,
@@ -229,6 +235,15 @@ extension EditorArea {
     }
 
     func emitStatus() { onStatus?(statusInfo()) }
+
+    /// Trust the workspace folder (saved across runs) so its language servers may start. "/" and the home folder are refused.
+    @discardableResult
+    func trustWorkspace() -> Bool {
+        guard let root = LSPHub.shared.root ?? current?.url.deletingLastPathComponent() else { alert("Cannot trust: no folder is open."); return false }
+        guard LSPHub.trust(root) else { alert("Cannot trust / or home folder, or something that is not a folder."); return false }
+        emitStatus()
+        return true
+    }
 
     func docShown(_ d: Doc) {
         emitStatus()
@@ -685,6 +700,7 @@ func runUICheck(path: String) -> Int32 {
     Bench.active = false
     let hub = LSPHub.shared
     hub.reset(root: src.deletingLastPathComponent())
+    LSPHub.trustForThisRun(src.deletingLastPathComponent()) // a headless flag the user started: trusted until the process ends, not saved
     let area = EditorArea()
     let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 700), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
     window.appearance = NSAppearance(named: .darkAqua)
@@ -851,6 +867,7 @@ func editorUISelfTest() {
     tv.appearance = NSAppearance(named: .darkAqua)
     precondition((tv as! EditorTextView).guideColor.usingColorSpace(.genericGray)!.whiteComponent > 0.5, "guides are light on a dark editor")
     diskSelfTest()
+    trustStatusSelfTest()
     print("editor ui selftest ok")
 }
 
@@ -957,4 +974,33 @@ func diskSelfTest() {
     alerts = []
     area.saveCurrent()
     precondition(alerts.isEmpty && read(script) == "#echo\n" && stat(script.path, &st) == 0 && st.st_mode & 0o777 == 0o755, "0755 kept, no question: \(alerts)")
+}
+
+/// Restricted status for the active doc, and trustWorkspace (with its refusal), on a temp root.
+func trustStatusSelfTest() {
+    let hub = LSPHub.shared, defaults = UserDefaults.standard, key = "lide.trustedRoots"
+    let savedTrust = defaults.object(forKey: key), savedRoot = hub.root
+    var alerts: [String] = []
+    alertSink = { alerts.append($0) }
+    let dir = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("lide-trust-\(getpid())").resolvingSymlinksInPath()
+    try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer {
+        alertSink = nil; hub.root = savedRoot; try? FileManager.default.removeItem(at: dir)
+        if let s = savedTrust { defaults.set(s, forKey: key) } else { defaults.removeObject(forKey: key) }
+    }
+    let src = dir.appendingPathComponent("a.go")
+    try? "package main\n".write(to: src, atomically: true, encoding: .utf8)
+    hub.root = dir
+    let area = EditorArea()
+    var last: StatusInfo?
+    area.onStatus = { last = $0 }
+    area.open(src)
+    precondition(area.statusInfo().lsp == "Restricted", "untrusted folder: Restricted, got \(area.statusInfo().lsp)")
+    precondition(area.trustWorkspace() && alerts.isEmpty, "trust the temp root: \(alerts)")
+    precondition(last?.lsp != "Restricted" && area.statusInfo().lsp != "Restricted", "trusted: status leaves Restricted")
+    hub.root = URL(fileURLWithPath: "/")
+    precondition(!area.trustWorkspace() && alerts.last?.contains("Cannot trust / or home folder") == true, "refuse /: \(alerts)")
+    hub.root = URL(fileURLWithPath: NSHomeDirectory())
+    alerts = []
+    precondition(!area.trustWorkspace() && alerts.count == 1, "refuse home")
 }
