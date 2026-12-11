@@ -79,6 +79,8 @@ enum Bench {
             firstStall = first
         }
         spin { doc != nil && first > 0 }
+        spin(until: { doc!.painted.length > 0 || !doc!.hasGrammar }, for: 5)
+        let colors = now() - t0 // first colors for a language with a grammar
         spin(until: { false }, for: 0.03) // the ping queued behind the first chunk lands here, not in the slices below
         stall.reset()
         spin { doc!.loaded }
@@ -92,8 +94,9 @@ enum Bench {
         print(String(format: "warmup ms: %.0f", warm))
         print(String(format: "first-chunk ms: %.0f", first))
         print(String(format: "load-done ms: %.0f", loaded))
-        print(String(format: "max main block ms: %.0f", firstStall))
-        print(String(format: "max main block after first chunk ms: %.0f", stall.max))
+        if doc!.hasGrammar { print(String(format: "ts first colors ms: %.0f", colors)) }
+        print(String(format: "first-chunk block ms: %.0f", firstStall))
+        print(String(format: "max stall after first chunk ms: %.0f", stall.max))
         print("line starts match a full rescan: \(doc!.starts == lineStarts(doc!.textView.string))")
         print("chars: \(doc!.textView.textStorage!.length)")
         exit(0)
