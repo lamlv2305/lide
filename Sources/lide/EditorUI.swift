@@ -1072,6 +1072,14 @@ func diskSelfTest() {
     area.saveCurrent()
     precondition(read(real).hasPrefix("BA") && !d.dirty, "Overwrite writes")
     DiskWrite.confirmHook = nil
+    // chmod after open (mtime unchanged): no "changed on disk" question, and the new mode is what survives the save
+    let chm = file("chm.sh", "echo\n", mode: 0o644)
+    area.open(chm)
+    area.current!.textView.insertText("#", replacementRange: NSRange(location: 0, length: 0))
+    chmod(chm.path, 0o755)
+    alerts = []
+    area.saveCurrent()
+    precondition(alerts.isEmpty && read(chm) == "#echo\n" && stat(chm.path, &st) == 0 && st.st_mode & 0o777 == 0o755, "chmod after open is kept, no stale question: \(alerts) \(String(st.st_mode & 0o777, radix: 8))")
     // a plain 0755 file keeps its bits too, and an unchanged disk saves without asking
     let script = file("run.sh", "echo\n", mode: 0o755)
     area.open(script)
