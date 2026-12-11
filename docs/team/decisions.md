@@ -26,3 +26,8 @@
 - Chosen: rely on --render offscreen PNGs of the real window (dark/light, palettes, diagnostics, hover, completion, restricted) for UI evidence; human checks the live app once.
 - Rejected: granting Screen Recording permission / more GUI launches (needs the human; memory note: no GUI spam).
 - Risks accepted: live-window-only bugs (focus, real key events, drag in title bar) unverified. Who: leader; human to confirm.
+
+## 2026-12-11 Keep extra server search dirs (/opt/homebrew/bin, /usr/local/bin, ~/go/bin) after PATH
+- Chosen: keep (baseline behavior). GUI apps launched from Dock get a minimal PATH; these are the standard install dirs of the user's own tools. All entries absolute, sanitized (no project dirs), no downloads. "Only on PATH" = user-installed servers, not fetched by lide.
+- Rejected: strict env PATH only (servers often not found when launched from Dock/Spotlight).
+- Risks accepted: a binary in those dirs shadows nothing in PATH (they come after PATH). Who: leader; human may override.
