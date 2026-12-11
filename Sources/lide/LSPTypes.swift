@@ -327,9 +327,12 @@ final class LSPTrustStore {
 
     init(defaults: UserDefaults) { self.defaults = defaults }
 
+    /// Entries that are too broad are dropped, whoever saved them (an earlier build may have kept /Volumes/T9).
     var saved: [LSPTrustRecord] {
-        (defaults.array(forKey: key) as? [[String: Any]] ?? []).compactMap {
-            guard let p = $0["path"] as? String, let d = $0["dev"] as? UInt64, let i = $0["ino"] as? UInt64 else { return nil }
+        let h = LSPTrustStore.resolved(URL(fileURLWithPath: home))
+        return (defaults.array(forKey: key) as? [[String: Any]] ?? []).compactMap {
+            guard let p = $0["path"] as? String, let d = $0["dev"] as? UInt64, let i = $0["ino"] as? UInt64,
+                  !LSPTrustStore.tooBroad(p, home: h) else { return nil }
             return LSPTrustRecord(path: p, dev: d, ino: i)
         }
     }
@@ -348,12 +351,12 @@ final class LSPTrustStore {
         return (saved + session).contains { pathInside(p, root: $0.path) && LSPTrustStore.identity($0.path) == $0 }
     }
 
-    /// Too much to trust in one click: "/" and every parent of home, home itself, a whole disk under /Volumes,
+    /// Too much to trust in one click: "/" and every parent of home, home itself, any folder at depth 2 or less (a whole disk under /Volumes),
     /// and ~/Downloads, ~/Desktop, ~/Documents themselves (folders inside them are fine).
     static func tooBroad(_ p: String, home: String) -> Bool {
         let c = URL(fileURLWithPath: p).pathComponents
         if pathInside(home, root: p) { return true }
-        if c.count == 3, c[1] == "Volumes" { return true }
+        if c.count <= 3 { return true } // depth 2 or less: /tmp, /opt, /Applications, /Volumes, /Volumes/<disk>, /Users/<name>
         return ["Downloads", "Desktop", "Documents"].contains { p == home + "/" + $0 }
     }
 
@@ -409,6 +412,14 @@ func securitySelfTest() {
     precondition(!store2.trust(dl) && !store2.trust(docs) && !store2.trust(mk("home/Desktop")), "refuse ~/Downloads, ~/Documents, ~/Desktop")
     precondition(!store2.trust(base), "refuse a parent of home")
     precondition(store2.trust(mine), "a folder inside ~/Documents is fine")
+    for p in ["/", "/tmp", "/private/tmp", "/opt", "/Applications", "/Volumes", "/Users/me"] { precondition(LSPTrustStore.tooBroad(p, home: "/Users/me"), "too broad: \(p)") }
+    precondition(!LSPTrustStore.tooBroad("/private/tmp/x", home: "/Users/me") && !LSPTrustStore.tooBroad("/Users/me/Downloads/x", home: "/Users/me"), "depth 3 is fine")
+    let old = LSPTrustStore(defaults: UserDefaults(suiteName: suite + ".4")!)
+    defer { UserDefaults().removePersistentDomain(forName: suite + ".4") }
+    var st = stat()
+    precondition(stat("/private/tmp", &st) == 0)
+    UserDefaults(suiteName: suite + ".4")!.set([["path": "/private/tmp", "dev": UInt64(truncatingIfNeeded: st.st_dev), "ino": UInt64(st.st_ino)] as [String: Any]], forKey: "lide.trustedRoots")
+    precondition(old.saved.isEmpty && !old.isTrusted(URL(fileURLWithPath: "/private/tmp/anything")), "saved entries that are too broad are dropped")
     precondition(LSPTrustStore.tooBroad("/Users", home: "/Users/me") && LSPTrustStore.tooBroad("/Volumes/T9", home: "/Users/me")
                  && !LSPTrustStore.tooBroad("/Volumes/T9/code", home: "/Users/me") && !LSPTrustStore.tooBroad("/Users/me/code", home: "/Users/me"), "tooBroad")
     precondition(!store2.trust(touch(base.appendingPathComponent("file.txt"))), "refuse a file")
