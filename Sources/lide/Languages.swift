@@ -84,7 +84,7 @@ extension Doc {
     /// Not used for edits: the full parse replaces it.
     func quickSyntax() {
         guard let tl = lang?.pack.ts, !large, syntax.ts == nil, syntax.quick == nil else { return }
-        let w = paintWindow(margin: 3000)
+        let w = paintWindow(margin: 0)
         let ns = self.ns
         guard NSMaxRange(w) <= 100_000, NSMaxRange(w) < ns.length else { return }
         let cut = ns.lineRange(for: NSRange(location: NSMaxRange(w), length: 0)).upperBound
@@ -95,11 +95,15 @@ extension Doc {
     func startSyntax(done: @escaping () -> Void) {
         guard let tl = lang?.pack.ts, !large, !syntax.parsing, syntax.ts == nil else { return }
         syntax.parsing = true
+        let t0 = Date()
         let snap = ns.copy() as! NSString
+        trace("  syntax snapshot copy", since: t0)
         let mark = edits
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let t = TSDoc(tl, text: snap)
             DispatchQueue.main.async {
+                let t1 = Date()
+                defer { trace("  syntax hand-off on main", since: t1) }
                 guard let self, !self.cancelled else { return }
                 self.syntax.parsing = false
                 if self.edits != mark { self.startSyntax(done: done); return }
