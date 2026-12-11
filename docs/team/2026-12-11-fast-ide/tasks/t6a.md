@@ -17,6 +17,7 @@ Gate fixes:
 - Cmd-F/Cmd-G/Shift-Cmd-G are menu-bound to performTextFinderAction (main.swift:382,:403-406, t6b keeps them). Override `performTextFinderAction(_:)` in EditorTextView (Indent.swift) and route by sender tag (1 show, 2 next, 3 prev, 12 replace) to the FindBar; set usesFindBar = false. Add `findNext()`, `findPrevious()` to the contract.
 - Ctrl-Space is often taken by macOS input switching: also bind Opt-Esc for completion; definition also Ctrl-Opt-D (plus Cmd-click, F12).
 - In UI/* you may edit ONLY FindBar.swift and Popovers.swift (t6b must not touch those).
+- Indent guide color (Indent.swift:84, white 0.1) must follow appearance (invisible in One Light).
 - Merge gate: runUICheck must print OK lines (via temporary hook) before you report done.
 
 ## Steps

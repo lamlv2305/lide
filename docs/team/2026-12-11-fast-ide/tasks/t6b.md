@@ -11,6 +11,7 @@ Out of scope: anything inside the editor area (t6a), status bar data (t6c).
 Gate fixes:
 - Do NOT rebind Cmd-F / Cmd-G / Shift-Cmd-G menu items (t6a routes performTextFinderAction to its FindBar).
 - Theme: only ADD members or change values, never rename/remove (Editor/Gutter/Indent use Theme.x). Make members dynamic `NSColor(name:dynamicProvider:)` from Style so temporary attrs follow light/dark. Remove the hard-coded .darkAqua (main.swift:61) - follow system.
+- Layer colors (cgColor) captured once must be refreshed in viewDidChangeEffectiveAppearance.
 - Do NOT edit UI/FindBar.swift or UI/Popovers.swift (t6a owns them).
 
 ## Steps

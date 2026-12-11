@@ -9,3 +9,9 @@
 - Rejected: feature split (conflicts in Editor.swift); SwiftTreeSitter dep (supply chain); TextKit 2 rewrite (deadline); runtime LSP download (user said PATH only).
 - Risks accepted: trust anchor for vendored grammars is GitHub only (gh api + release page) - no better source; commit SHAs pinned. Rust/TS LSP unverified end to end (not installed). Who: leader (human delegated).
 - Negative rounds: 3, final verdict: PROCEED-WITH-FIXES (3 lows fixed in plan).
+
+## 2026-12-11 Split t6 into t6a (editor area) / t6b (chrome) / t6c (wiring)
+- Chosen: two coders in parallel by file ownership, contract APIs in t6a.md, wiring in t6c after both merge.
+- Rejected: single serial t6 (slower, less review/fix buffer before 10:00).
+- Risks accepted: none open; Cmd-F menu routing, Ctrl-Space conflict, Theme rename breakage, UI/* overlap all fixed in task files. Who: leader.
+- Negative rounds: 2, final verdict: PROCEED.
