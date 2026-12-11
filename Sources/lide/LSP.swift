@@ -5,9 +5,13 @@ final class LSPHub {
     static let shared = LSPHub()
     var root: URL?
     var onTokens: (Doc) -> Void = { _ in }
+    var onDiagnostics: (URL, [LSPDiagnostic]) -> Void = { _, _ in }
+    var onStatus: (String, LSPStatus) -> Void = { _, _ in } // server command, new status
+    private(set) var statuses: [String: LSPStatus] = [:]
+    private(set) var diagnostics: [URL: [LSPDiagnostic]] = [:]
     private var clients: [String: LSPClient] = [:]
     private var path: [String]?
-    private var waiting: [Doc] = []
+    private var waiting: [() -> Void] = []
 
     /// An app started from Finder has no shell PATH, so ask the login shell once, off the main thread.
     func resolvePath() {
@@ -18,7 +22,7 @@ final class LSPHub {
                 Ripgrep.dirs = p
                 let w = self.waiting
                 self.waiting = []
-                w.forEach(self.attach)
+                w.forEach { $0() }
             }
         }
     }
@@ -28,20 +32,35 @@ final class LSPHub {
         self.root = root
     }
 
-    func attach(_ d: Doc) {
-        guard let server = d.lang?.server, let root else { return }
-        guard let path else { waiting.append(d); return }
+    private func setStatus(_ cmd: String, _ s: LSPStatus) {
+        statuses[cmd] = s
+        onStatus(cmd, s)
+    }
+
+    /// server/langId override what the Doc's Lang says (for files Lang does not know yet).
+    func attach(_ d: Doc, server: (cmd: String, args: [String])? = nil, langId: String? = nil) {
+        guard let server = server ?? d.lang?.server, let root else { return }
+        guard let path else { waiting.append { [weak self, weak d] in if let d { self?.attach(d, server: server, langId: langId) } }; return }
         var client = clients[server.cmd]
         if client == nil {
+            guard statuses[server.cmd] != .notFound else { return }
             guard let exe = path.lazy.map({ $0 + "/" + server.cmd }).first(where: FileManager.default.isExecutableFile) else {
                 FileHandle.standardError.write("lide: \(server.cmd) not found on PATH, using basic colors\n".data(using: .utf8)!)
+                setStatus(server.cmd, .notFound)
                 return
             }
-            client = LSPClient(exe: exe, args: server.args, root: root, path: path)
-            clients[server.cmd] = client
+            let c = LSPClient(exe: exe, args: server.args, root: root, path: path)
+            c.onStatus = { [weak self] s in self?.setStatus(server.cmd, s) }
+            c.onDiagnostics = { [weak self] url, list in
+                self?.diagnostics[url] = list
+                self?.onDiagnostics(url, list)
+            }
+            clients[server.cmd] = c
+            client = c
+            c.begin()
         }
         d.lsp = client
-        client!.open(d)
+        client!.open(d, langId: langId)
     }
 
     func changed(_ d: Doc) { d.lsp?.change(d) }
@@ -50,10 +69,14 @@ final class LSPHub {
     func shutdown() {
         clients.values.forEach { $0.stop() }
         clients = [:]
+        statuses = [:]
+        diagnostics = [:]
     }
 }
 
+/// LIDE_LSP_PATH, when set, is the whole search path: no login shell, no extra directories.
 func shellPath() -> [String] {
+    if let o = ProcessInfo.processInfo.environment["LIDE_LSP_PATH"] { return o.split(separator: ":").map(String.init) }
     var dirs = (ProcessInfo.processInfo.environment["PATH"] ?? "").split(separator: ":").map(String.init)
     let p = Process()
     p.executableURL = URL(fileURLWithPath: ProcessInfo.processInfo.environment["SHELL"] ?? "/bin/zsh")
@@ -72,35 +95,78 @@ func shellPath() -> [String] {
     return dirs + ["/opt/homebrew/bin", "/usr/local/bin", NSHomeDirectory() + "/go/bin"]
 }
 
-/// Minimal JSON-RPC client over stdio. All state lives on the main thread.
+/// JSON-RPC client over stdio. Public methods and callbacks run on the main thread.
+/// JSON encoding, pipe writes and the shadow texts live on one serial write queue; replies are decoded on the reader thread.
 final class LSPClient {
-    private let proc = Process()
-    private let input = Pipe()
-    private let output = Pipe()
-    private var buf = Data()
-    private var nextId = 0
-    private var pending: [Int: ([String: Any]) -> Void] = [:]
+    var onStatus: (LSPStatus) -> Void = { _ in }
+    var onDiagnostics: (URL, [LSPDiagnostic]) -> Void = { _, _ in }
+    private(set) var status = LSPStatus.starting
+    private(set) var resyncs = 0 // times the shadow disagreed with the real text
+    private(set) var syncKind = 1 // 0 none, 1 full, 2 incremental
+
+    private struct Pending { let decode: (Any?) -> Any?; let done: (Any?) -> Void }
+    private final class OpenDoc {
+        let langId: String
+        let text: () -> NSString?
+        weak var doc: Doc?
+        init(langId: String, text: @escaping () -> NSString?, doc: Doc?) { self.langId = langId; self.text = text; self.doc = doc }
+    }
+
+    private let exe: String, args: [String], root: URL, path: [String]
+    private var proc = Process()
+    private var input = Pipe()
+    private var gen = 0
+    private var stopping = false
+    private var restarts = 0
+    private let wq = DispatchQueue(label: "lide.lsp.write")
+    private var shadows: [String: LSPShadow] = [:] // wq only
+    private let lock = NSLock()
+    private var pending: [Int: Pending] = [:] // lock
+    private var nextId = 0 // lock
     private var legend: [String] = []
     private var rangeTokens = false // server answers semanticTokens/range
     private var ready = false
     private var queued: [() -> Void] = []
+    private var open: [String: OpenDoc] = [:]
+    private var editSeq: [String: Int] = [:] // bumps on every edit, to drop answers about older text
+    private var latest: [String: Int] = [:] // request kind -> id of the one we still want
+    private var verifyWork: [String: DispatchWorkItem] = [:]
 
     init(exe: String, args: [String], root: URL, path: [String]) {
-        proc.executableURL = URL(fileURLWithPath: exe)
-        proc.arguments = args
-        proc.currentDirectoryURL = root
+        self.exe = exe; self.args = args; self.root = root; self.path = path
+        signal(SIGPIPE, SIG_IGN) // a dead server must not kill us on write
+    }
+
+    /// Start the server process. Separate from init so the owner can set callbacks first.
+    func begin() { start() }
+
+    private func setStatus(_ s: LSPStatus) { status = s; onStatus(s) }
+
+    private func start() {
+        gen += 1
+        let g = gen
+        ready = false
+        setStatus(.starting)
+        let p = Process(), inp = Pipe(), out = Pipe()
+        p.executableURL = URL(fileURLWithPath: exe)
+        p.arguments = args
+        p.currentDirectoryURL = root
         var env = ProcessInfo.processInfo.environment
         env["PATH"] = path.joined(separator: ":") // node-based servers need node on PATH
-        proc.environment = env
-        proc.standardInput = input
-        proc.standardOutput = output
-        proc.standardError = FileHandle.nullDevice
-        output.fileHandleForReading.readabilityHandler = { [weak self] h in
+        p.environment = env
+        p.standardInput = inp
+        p.standardOutput = out
+        p.standardError = FileHandle.nullDevice
+        var frames = LSPFrames()
+        out.fileHandleForReading.readabilityHandler = { [weak self] h in
             let data = h.availableData
             if data.isEmpty { h.readabilityHandler = nil; return } // server exited
-            self?.receive(data) // parse here, off the main thread; only this handler touches buf
+            for body in frames.feed(data) { self?.received(body, gen: g) } // parse here, off the main thread
         }
-        do { try proc.run() } catch { return }
+        p.terminationHandler = { [weak self] _ in DispatchQueue.main.async { self?.exited(gen: g) } }
+        proc = p
+        input = inp
+        do { try p.run() } catch { setStatus(.crashed); return }
 
         let tokenTypes = ["namespace", "type", "class", "enum", "interface", "struct", "typeParameter", "parameter",
                           "variable", "property", "enumMember", "event", "function", "method", "macro", "keyword",
@@ -111,9 +177,14 @@ final class LSPClient {
             "workspaceFolders": [["uri": root.absoluteString, "name": root.lastPathComponent]],
             "initializationOptions": ["semanticTokens": true],
             "capabilities": [
+                "general": ["positionEncodings": ["utf-16"]],
                 "workspace": ["configuration": true, "workspaceFolders": true],
                 "textDocument": [
                     "synchronization": ["dynamicRegistration": false],
+                    "publishDiagnostics": ["relatedInformation": false],
+                    "definition": ["linkSupport": true],
+                    "hover": ["contentFormat": ["markdown", "plaintext"]],
+                    "completion": ["completionItem": ["snippetSupport": false, "documentationFormat": ["plaintext"]]],
                     "semanticTokens": [
                         "dynamicRegistration": false,
                         "requests": ["full": true, "range": true],
@@ -125,50 +196,164 @@ final class LSPClient {
             ],
         ]
         request("initialize", params) { [weak self] res in
-            guard let self else { return }
-            let provider = (res["capabilities"] as? [String: Any])?["semanticTokensProvider"] as? [String: Any]
+            guard let self, g == self.gen else { return }
+            let caps = res["capabilities"] as? [String: Any]
+            let provider = caps?["semanticTokensProvider"] as? [String: Any]
             self.legend = (provider?["legend"] as? [String: Any])?["tokenTypes"] as? [String] ?? []
             self.rangeTokens = (provider?["range"] as? Bool ?? (provider?["range"] is [String: Any]))
+            let sync = caps?["textDocumentSync"]
+            self.syncKind = (sync as? Int) ?? (sync as? [String: Any])?["change"] as? Int ?? 1
             self.notify("initialized", [:])
             self.ready = true
+            self.setStatus(.ready)
+            self.reopenAll()
             let q = self.queued
             self.queued = []
             q.forEach { $0() }
         }
     }
 
-    func stop() { if proc.isRunning { proc.terminate() } }
+    /// After a restart: tell the new server about every open doc, using what the old one last knew.
+    private func reopenAll() {
+        for (uri, od) in open {
+            wq.async {
+                guard let s = self.shadows[uri] else { return }
+                self.write(["jsonrpc": "2.0", "method": "textDocument/didOpen", "params": ["textDocument": [
+                    "uri": uri, "languageId": od.langId, "version": s.version, "text": s.text as String,
+                ]]], self.input.fileHandleForWriting)
+            }
+            if let d = od.doc { requestTokens(d) }
+        }
+    }
+
+    private func exited(gen g: Int) {
+        guard g == gen, !stopping else { return }
+        ready = false
+        lock.lock(); pending = [:]; lock.unlock()
+        latest = [:]
+        if restarts < 1 {
+            restarts += 1
+            start()
+        } else {
+            queued = []
+            setStatus(.crashed)
+        }
+    }
+
+    func stop() {
+        stopping = true
+        verifyWork.values.forEach { $0.cancel() }
+        if proc.isRunning { proc.terminate() }
+    }
 
     // MARK: documents
 
-    private func whenReady(_ f: @escaping () -> Void) { ready ? f() : queued.append(f) }
+    private func whenReady(_ f: @escaping () -> Void) {
+        if ready { f() } else if status != .crashed { queued.append(f) }
+    }
 
-    func open(_ d: Doc) {
-        whenReady { [weak self, weak d] in
-            guard let self, let d, let lang = d.lang else { return }
-            self.notify("textDocument/didOpen", ["textDocument": [
-                "uri": d.url.absoluteString, "languageId": lang.lspId, "version": d.version, "text": d.textView.string,
-            ]])
-            self.requestTokens(d)
+    func open(_ d: Doc, langId: String? = nil) {
+        guard let id = langId ?? d.lang?.lspId else { return }
+        let text = d.textView.string as NSString // taken now, so edits queued after this line apply on top of it
+        openDoc(url: d.url, langId: id, text: text, version: d.version, snapshot: { [weak d] in d.map { $0.textView.string as NSString } }, doc: d)
+    }
+
+    /// snapshot returns the real current text; it is used to check our shadow copy after a burst of edits.
+    func openDoc(url: URL, langId: String, text: NSString, version: Int, snapshot: @escaping () -> NSString?, doc: Doc? = nil) {
+        whenReady { [weak self] in
+            guard let self else { return }
+            let uri = url.absoluteString
+            self.open[uri] = OpenDoc(langId: langId, text: snapshot, doc: doc)
+            self.editSeq[uri] = 0
+            self.wq.async {
+                self.shadows[uri] = LSPShadow(text, version: version)
+                self.write(["jsonrpc": "2.0", "method": "textDocument/didOpen", "params": ["textDocument": [
+                    "uri": uri, "languageId": langId, "version": version, "text": text as String,
+                ]]], self.input.fileHandleForWriting)
+            }
+            if let doc { self.requestTokens(doc) }
         }
     }
 
+    /// One edit, as seen after it happened: editedRange is in the new text, delta is the length change, text is what now sits in editedRange.
+    func edit(url: URL, editedRange: NSRange, delta: Int, text: String, version: Int) {
+        whenReady { [weak self] in
+            guard let self else { return }
+            let uri = url.absoluteString
+            guard self.open[uri] != nil else { return }
+            self.editSeq[uri, default: 0] += 1
+            let kind = self.syncKind
+            let h = self.input.fileHandleForWriting
+            self.wq.async {
+                guard let s = self.shadows[uri], let range = s.applyEdit(edited: editedRange, delta: delta, text: text) else { return } // bad numbers: verify() will resync
+                s.version = max(version, s.version + 1)
+                if kind == 2 { self.sendChange(uri, s.version, ["range": ["start": ["line": range.start.line, "character": range.start.col], "end": ["line": range.end.line, "character": range.end.col]], "text": text], h) }
+                else if kind == 1 { self.sendChange(uri, s.version, ["text": s.text as String], h) }
+            }
+            self.scheduleVerify(uri)
+        }
+    }
+
+    /// Whole-text sync from the Doc. Works with or without edit(); the old API the editor still calls.
     func change(_ d: Doc) {
         whenReady { [weak self, weak d] in
-            guard let self, let d else { return }
+            guard let self, let d, self.open[d.url.absoluteString] != nil else { return }
             let t0 = Date()
             defer { trace("  didChange sent", since: t0) }
-            self.notify("textDocument/didChange", [
-                "textDocument": ["uri": d.url.absoluteString, "version": d.version],
-                "contentChanges": [["text": d.textView.string]], // ponytail: full-text sync; send ranges if big files lag
-            ])
+            let uri = d.url.absoluteString
+            let text = d.textView.string as NSString, version = d.version, kind = self.syncKind
+            self.editSeq[uri, default: 0] += 1
+            self.verifyWork[uri]?.cancel()
+            self.wq.async { self.fullSync(uri, text, version, kind) }
             self.requestTokens(d)
         }
     }
 
-    func close(_ d: Doc) {
-        let uri = d.url.absoluteString
-        whenReady { [weak self] in self?.notify("textDocument/didClose", ["textDocument": ["uri": uri]]) }
+    private func fullSync(_ uri: String, _ text: NSString, _ version: Int, _ kind: Int) { // wq only
+        guard let s = shadows[uri] else { return }
+        s.reset(text)
+        s.version = max(version, s.version + 1)
+        if kind != 0 { sendChange(uri, s.version, ["text": text as String], input.fileHandleForWriting) }
+    }
+
+    private func sendChange(_ uri: String, _ version: Int, _ change: [String: Any], _ h: FileHandle) { // wq only
+        write(["jsonrpc": "2.0", "method": "textDocument/didChange", "params": [
+            "textDocument": ["uri": uri, "version": version], "contentChanges": [change],
+        ]], h)
+    }
+
+    private func scheduleVerify(_ uri: String) {
+        verifyWork[uri]?.cancel()
+        let w = DispatchWorkItem { [weak self] in self?.verify(uri) }
+        verifyWork[uri] = w
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4, execute: w)
+    }
+
+    /// After a burst: the shadow must equal the real text (length and hash). If not, send everything again.
+    private func verify(_ uri: String) {
+        guard ready, syncKind != 0, let text = open[uri]?.text() else { return }
+        let kind = syncKind
+        wq.async {
+            guard let s = self.shadows[uri], s.text.length != text.length || lspHash(s.text) != lspHash(text) else { return }
+            self.fullSync(uri, text, s.version, kind)
+            DispatchQueue.main.async { self.resyncs += 1 }
+        }
+    }
+
+    func close(_ d: Doc) { close(url: d.url) }
+
+    func close(url: URL) {
+        let uri = url.absoluteString
+        whenReady { [weak self] in
+            guard let self else { return }
+            self.open[uri] = nil
+            self.verifyWork[uri]?.cancel()
+            self.verifyWork[uri] = nil
+            self.wq.async {
+                self.shadows[uri] = nil
+                self.write(["jsonrpc": "2.0", "method": "textDocument/didClose", "params": ["textDocument": ["uri": uri]]], self.input.fileHandleForWriting)
+            }
+        }
     }
 
     func refreshTokens(_ d: Doc) { whenReady { [weak self, weak d] in if let self, let d { self.requestTokens(d) } } }
@@ -186,8 +371,8 @@ final class LSPClient {
             method = "textDocument/semanticTokens/range"
             params["range"] = ["start": d.position(covers.location), "end": d.position(NSMaxRange(covers))]
         }
-        request(method, params) { [weak self, weak d] res in
-            guard let self, let d, d.version == v, let data = res["data"] as? [Int] else { return } // drop stale replies
+        request(method, params, decode: { ($0 as? [String: Any])?["data"] as? [Int] }) { [weak self, weak d] data in
+            guard let self, let d, d.version == v, let data else { return } // drop stale replies
             let t0 = Date()
             d.tokens = decodeTokens(data, lineStarts: d.starts, legend: self.legend, length: (d.textView.string as NSString).length)
             d.tokenRange = covers
@@ -197,12 +382,63 @@ final class LSPClient {
         }
     }
 
+    // MARK: requests (line/col are LSP positions: UTF-16 columns)
+
+    /// Locations of the definition. An older request of the same kind is cancelled; an answer after a newer edit is dropped.
+    func definition(url: URL, line: Int, col: Int, done: @escaping ([LSPLocation]) -> Void) {
+        docRequest("definition", "textDocument/definition", url, line, col, decode: LSPDecode.locations, done: done)
+    }
+
+    func hover(url: URL, line: Int, col: Int, done: @escaping (String?) -> Void) {
+        docRequest("hover", "textDocument/hover", url, line, col, decode: LSPDecode.hover, done: done)
+    }
+
+    /// At most LSPDecode.maxCompletions items, sorted by sortText. If isIncomplete, ask again after the next keystroke.
+    func completion(url: URL, line: Int, col: Int, trigger: String? = nil, done: @escaping (LSPCompletionList) -> Void) {
+        let ctx: [String: Any] = trigger.map { ["triggerKind": 2, "triggerCharacter": $0] } ?? ["triggerKind": 1]
+        docRequest("completion", "textDocument/completion", url, line, col, extra: ["context": ctx], decode: LSPDecode.completion, done: done)
+    }
+
+    private func docRequest<T>(_ kind: String, _ method: String, _ url: URL, _ line: Int, _ col: Int, extra: [String: Any] = [:],
+                               decode: @escaping (Any?) -> T, done: @escaping (T) -> Void) {
+        whenReady { [weak self] in
+            guard let self else { return }
+            let uri = url.absoluteString
+            guard self.open[uri] != nil else { return }
+            if let old = self.latest[kind] { self.cancel(old) }
+            let seq = self.editSeq[uri] ?? 0
+            var params: [String: Any] = ["textDocument": ["uri": uri], "position": ["line": line, "character": col]]
+            params.merge(extra) { a, _ in a }
+            var mine = 0
+            mine = self.request(method, params, decode: decode) { [weak self] r in
+                guard let self, self.latest[kind] == mine else { return }
+                self.latest[kind] = nil
+                if self.editSeq[uri] ?? 0 == seq { done(r) }
+            }
+            self.latest[kind] = mine
+        }
+    }
+
+    private func cancel(_ id: Int) {
+        lock.lock(); pending[id] = nil; lock.unlock()
+        notify("$/cancelRequest", ["id": id])
+    }
+
     // MARK: wire
 
-    private func request(_ method: String, _ params: [String: Any], _ done: @escaping ([String: Any]) -> Void) {
+    @discardableResult
+    private func request<T>(_ method: String, _ params: [String: Any], decode: @escaping (Any?) -> T, _ done: @escaping (T) -> Void) -> Int {
+        lock.lock()
         nextId += 1
-        pending[nextId] = done
-        send(["jsonrpc": "2.0", "id": nextId, "method": method, "params": params])
+        let id = nextId
+        pending[id] = Pending(decode: { decode($0) }, done: { done($0 as! T) })
+        lock.unlock()
+        send(["jsonrpc": "2.0", "id": id, "method": method, "params": params])
+        return id
+    }
+
+    private func request(_ method: String, _ params: [String: Any], _ done: @escaping ([String: Any]) -> Void) {
+        request(method, params, decode: { $0 as? [String: Any] ?? [:] }, done)
     }
 
     private func notify(_ method: String, _ params: [String: Any]) {
@@ -210,70 +446,174 @@ final class LSPClient {
     }
 
     private func send(_ msg: [String: Any]) {
+        let h = input.fileHandleForWriting
+        wq.async { self.write(msg, h) }
+    }
+
+    private func write(_ msg: [String: Any], _ h: FileHandle) { // wq only
         let t0 = Date()
-        guard proc.isRunning, let body = try? JSONSerialization.data(withJSONObject: msg) else { return }
+        guard let body = try? JSONSerialization.data(withJSONObject: msg) else { return }
         if body.count > 1_000_000 { trace("  lsp send \(body.count / 1024) KB encoded", since: t0) }
-        // Content-Length counts bytes, not characters
-        try? input.fileHandleForWriting.write(contentsOf: "Content-Length: \(body.count)\r\n\r\n".data(using: .utf8)! + body)
+        try? h.write(contentsOf: lspFrame(body))
     }
 
-    private func receive(_ data: Data) {
-        buf.append(data)
-        let sep = Data("\r\n\r\n".utf8)
-        while let h = buf.range(of: sep) {
-            let header = String(decoding: buf[buf.startIndex..<h.lowerBound], as: UTF8.self)
-            guard let lenLine = header.split(separator: "\r\n").first(where: { $0.lowercased().hasPrefix("content-length:") }),
-                  let len = Int(lenLine.split(separator: ":")[1].trimmingCharacters(in: .whitespaces)) else {
-                buf.removeSubrange(buf.startIndex..<h.upperBound)
-                continue
+    /// Reader thread. Decode here; hop to main only to deliver.
+    private func received(_ body: Data, gen g: Int) {
+        guard let msg = try? JSONSerialization.jsonObject(with: body) as? [String: Any] else { return }
+        if let method = msg["method"] as? String {
+            if let id = msg["id"] {
+                DispatchQueue.main.async { if g == self.gen { self.answer(method, id, msg["params"]) } }
+            } else if method == "textDocument/publishDiagnostics", let (url, list) = LSPDecode.diagnostics(msg["params"]) {
+                DispatchQueue.main.async { if g == self.gen { self.onDiagnostics(url, list) } }
             }
-            guard buf.distance(from: h.upperBound, to: buf.endIndex) >= len else { return } // wait for the rest
-            let end = buf.index(h.upperBound, offsetBy: len)
-            let body = buf[h.upperBound..<end]
-            buf = Data(buf[end...])
-            if let msg = try? JSONSerialization.jsonObject(with: body) as? [String: Any] {
-                DispatchQueue.main.async { self.handle(msg) }
-            }
-        }
-    }
-
-    private func handle(_ msg: [String: Any]) {
-        if let method = msg["method"] as? String, let id = msg["id"] {
-            // server asks us something: answer so it doesn't wait forever
-            var result: Any = NSNull()
-            if method == "workspace/configuration", let items = (msg["params"] as? [String: Any])?["items"] as? [Any] {
-                result = items.map { _ in ["semanticTokens": true] }
-            }
-            send(["jsonrpc": "2.0", "id": id, "result": result])
-        } else if let id = msg["id"] as? Int, let done = pending.removeValue(forKey: id) {
+        } else if let id = msg["id"] as? Int {
+            lock.lock(); let p = pending.removeValue(forKey: id); lock.unlock()
+            guard let p else { return }
             if let err = msg["error"] { trace("  lsp error: \(err)") }
-            done(msg["result"] as? [String: Any] ?? [:])
+            let r = p.decode(msg["result"])
+            DispatchQueue.main.async { if g == self.gen { p.done(r) } }
         }
+    }
+
+    /// The server asks us something: answer so it doesn't wait forever.
+    private func answer(_ method: String, _ id: Any, _ params: Any?) {
+        var result: Any = NSNull()
+        if method == "workspace/configuration", let items = (params as? [String: Any])?["items"] as? [Any] {
+            result = items.map { _ in ["semanticTokens": true] }
+        }
+        send(["jsonrpc": "2.0", "id": id, "result": result])
     }
 }
 
-/// lide --lsp-check <file>: start the server, print tokens, exit. No window.
+// MARK: --lsp-check
+
+private func lspWait(_ secs: Double, _ cond: () -> Bool) -> Bool {
+    let end = Date().addingTimeInterval(secs)
+    while !cond() {
+        if Date() > end { return false }
+        RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.05))
+    }
+    return true
+}
+
+/// Per language: a helper (declaration + use) appended to a scratch copy, and an error to type in later.
+private func lspPlan(_ ext: String) -> (langId: String, server: (cmd: String, args: [String])?, name: String, helper: String, bad: String)? {
+    switch ext {
+    case "go":
+        return ("go", nil, "lideCheckTarget", "\nfunc lideCheckTarget() int { return 1 }\n\nfunc lideCheckUse() int { return lideCheckTarget() }\n", "\nvar lideBad int = \"s\"\n")
+    case "ts", "tsx", "mts", "cts":
+        return (ext == "tsx" ? "typescriptreact" : "typescript", nil, "lideCheckTarget",
+                "\nfunction lideCheckTarget(): number { return 1 }\n\nfunction lideCheckUse(): number { return lideCheckTarget() }\n", "\nconst lideBad: number = \"s\";\n")
+    case "js", "jsx", "mjs", "cjs":
+        return (ext == "jsx" ? "javascriptreact" : "javascript", nil, "lideCheckTarget",
+                "\nfunction lideCheckTarget() { return 1 }\n\nfunction lideCheckUse() { return lideCheckTarget() }\n", "\nconst lideBad = ;\n")
+    case "rs": // ponytail: local table until the language pack table lands
+        return ("rust", ("rust-analyzer", []), "lide_check_target",
+                "\nfn lide_check_target() -> i32 { 1 }\n\nfn lide_check_use() -> i32 { lide_check_target() }\n", "\nfn lide_bad() { let _x: i32 = \"s\"; }\n")
+    default: return nil
+    }
+}
+
+/// lide --lsp-check <file>: run every LSP feature against a scratch copy of the file, print one line each, exit non-zero on any FAIL. No window.
 func lspCheck(_ path: String) -> Never {
-    let url = URL(fileURLWithPath: path).standardizedFileURL
-    guard let text = try? String(contentsOf: url, encoding: .utf8) else { print("can't read \(path)"); exit(1) }
-    var root = url.deletingLastPathComponent()
-    while root.path != "/", !["go.mod", "package.json", ".git"].contains(where: { FileManager.default.fileExists(atPath: root.appendingPathComponent($0).path) }) {
-        root = root.deletingLastPathComponent()
+    lspSelfTest()
+    print("lspSelfTest: OK")
+    let src = URL(fileURLWithPath: path).standardizedFileURL
+    guard let orig = try? String(contentsOf: src, encoding: .utf8) else { print("can't read \(path)"); exit(1) }
+    guard let plan = lspPlan(src.pathExtension.lowercased()) else { print("no language server known for .\(src.pathExtension)"); exit(0) }
+
+    // scratch copy: the file plus its siblings and project markers; the user's files are never written
+    let fm = FileManager.default
+    let scratch = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("lide-lsp-check-\(getpid())")
+    try? fm.removeItem(at: scratch)
+    try? fm.createDirectory(at: scratch, withIntermediateDirectories: true)
+    func cleanup() { try? fm.removeItem(at: scratch) }
+    let dir = src.deletingLastPathComponent()
+    let markers = ["go.mod", "go.sum", "package.json", "tsconfig.json", "Cargo.toml"]
+    var up = dir
+    while up.path != "/" {
+        for m in markers where fm.fileExists(atPath: up.appendingPathComponent(m).path) && !fm.fileExists(atPath: scratch.appendingPathComponent(m).path) {
+            try? fm.copyItem(at: up.appendingPathComponent(m), to: scratch.appendingPathComponent(m))
+        }
+        up = up.deletingLastPathComponent()
     }
-    let hub = LSPHub.shared
-    hub.reset(root: root.path == "/" ? url.deletingLastPathComponent() : root)
-    let d = Doc(url: url, text: text)
-    hub.onTokens = { d in
-        print("tokens: \(d.tokens.count)")
-        let ns = d.textView.string as NSString
-        for (r, t) in d.tokens.prefix(10) { print("  \(t): \(ns.substring(with: r))") }
-        hub.shutdown()
-        exit(d.tokens.isEmpty ? 3 : 0)
+    for f in ((try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey])) ?? []).prefix(100)
+    where !f.lastPathComponent.hasPrefix(".") && f != src && !fm.fileExists(atPath: scratch.appendingPathComponent(f.lastPathComponent).path) {
+        let v = try? f.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
+        if v?.isRegularFile == true, (v?.fileSize ?? 0) < 1_000_000 { try? fm.copyItem(at: f, to: scratch.appendingPathComponent(f.lastPathComponent)) }
     }
-    hub.attach(d)
-    hub.resolvePath()
-    DispatchQueue.main.asyncAfter(deadline: .now() + 20) { print("timeout: no tokens"); hub.shutdown(); exit(2) }
+    if plan.langId == "go", !fm.fileExists(atPath: scratch.appendingPathComponent("go.mod").path) {
+        try? "module lidecheck\n\ngo 1.21\n".write(to: scratch.appendingPathComponent("go.mod"), atomically: true, encoding: .utf8)
+    }
+    let url = scratch.appendingPathComponent(src.lastPathComponent)
+    let text = orig + plan.helper
+    try? text.write(to: url, atomically: true, encoding: .utf8)
+
     _ = NSApplication.shared
-    RunLoop.main.run() // AppKit views need a real run loop, not dispatchMain
-    exit(0)
+    let hub = LSPHub.shared
+    hub.reset(root: scratch)
+    let d = Doc(url: url, text: text)
+    guard let server = plan.server ?? d.lang?.server else { print("no language server known for .\(src.pathExtension)"); cleanup(); exit(0) }
+    var tokenCount: Int?
+    hub.onTokens = { d in tokenCount = d.tokens.count }
+    var diags: [LSPDiagnostic] = []
+    hub.onDiagnostics = { u, list in if u.resolvingSymlinksInPath().path == url.resolvingSymlinksInPath().path { diags = list } }
+    hub.attach(d, server: plan.server, langId: plan.langId)
+    hub.resolvePath()
+    var fails = 0
+    func report(_ feature: String, _ ok: Bool, _ detail: String) {
+        print("\(feature): \(ok ? "OK" : "FAIL") \(detail)")
+        if !ok { fails += 1 }
+    }
+    func finish() -> Never { hub.shutdown(); cleanup(); exit(fails > 0 ? 1 : 0) }
+
+    guard lspWait(30, { hub.statuses[server.cmd] != nil && hub.statuses[server.cmd] != .starting }) else { print("FAIL timeout: \(server.cmd) never started"); fails += 1; finish() }
+    switch hub.statuses[server.cmd]! {
+    case .notFound: print("\(server.cmd) not found"); cleanup(); exit(0)
+    case .crashed: print("FAIL \(server.cmd) crashed"); fails += 1; finish()
+    default: break
+    }
+    guard let client = d.lsp else { print("FAIL no client"); fails += 1; finish() }
+
+    let got = lspWait(30) { tokenCount != nil }
+    report("semanticTokens", got && tokenCount! > 0, got ? "\(tokenCount!) tokens" : "no reply in 30 s")
+    for (r, t) in d.tokens.prefix(5) { print("  \(t): \((text as NSString).substring(with: r))") }
+
+    // incremental sync: type an error at the end of the file, then expect a diagnostic and no resync
+    let version = d.version + 1
+    let at = (text as NSString).length
+    d.textView.textStorage?.replaceCharacters(in: NSRange(location: at, length: 0), with: plan.bad)
+    client.edit(url: url, editedRange: NSRange(location: at, length: (plan.bad as NSString).length), delta: (plan.bad as NSString).length, text: plan.bad, version: version)
+    let gotDiag = lspWait(30) { diags.contains { $0.severity == 1 } }
+    let first = diags.first { $0.severity == 1 }
+    report("diagnostics", gotDiag, gotDiag ? "\(diags.count) total, first error line \(first!.range.start.line + 1): \(first!.message.prefix(60))" : "no error published in 30 s")
+    _ = lspWait(1.2) { false } // let the verify pass run
+    report("incrementalSync", client.resyncs == 0, "syncKind=\(client.syncKind) resyncs=\(client.resyncs)")
+
+    // symbol queries on the helper code (above the typed error, so positions are unchanged)
+    let ns = text as NSString
+    let idx = LSPLineIndex(ns)
+    let declLine = idx.position(ns.range(of: plan.name).location).line
+    let use = ns.range(of: plan.name + "()", options: .backwards)
+    let onUse = idx.position(use.location + 2)
+
+    var locs: [LSPLocation]?
+    client.definition(url: url, line: onUse.line, col: onUse.col) { locs = $0 }
+    let gotDef = lspWait(30) { locs != nil }
+    let defOK = locs?.contains { $0.url.resolvingSymlinksInPath().path == url.resolvingSymlinksInPath().path && $0.range.start.line == declLine } ?? false
+    report("definition", gotDef && defOK, gotDef ? "\(locs!.count) location(s), want line \(declLine + 1)" : "no reply in 30 s")
+
+    var hoverText: String?? = nil
+    client.hover(url: url, line: onUse.line, col: onUse.col) { hoverText = .some($0) }
+    let gotHover = lspWait(30) { hoverText != nil }
+    let hv = hoverText ?? nil
+    report("hover", gotHover && !(hv ?? "").isEmpty, gotHover ? "\((hv ?? "(none)").prefix(60).replacingOccurrences(of: "\n", with: " "))" : "no reply in 30 s")
+
+    var comp: LSPCompletionList?
+    let cp = idx.position(use.location + (plan.name as NSString).length - 3)
+    client.completion(url: url, line: cp.line, col: cp.col) { comp = $0 }
+    let gotComp = lspWait(30) { comp != nil }
+    let hasName = comp?.items.contains { $0.label.contains(plan.name) } ?? false
+    report("completion", gotComp && hasName, gotComp ? "\(comp!.items.count) items, incomplete=\(comp!.isIncomplete), has \(plan.name): \(hasName)" : "no reply in 30 s")
+    finish()
 }
