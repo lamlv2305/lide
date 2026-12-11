@@ -49,9 +49,12 @@ Spec: spec.md. Brief: context.md. Size L, run as 3 batches, every merge leaves a
 - [x] t2 vendor tree-sitter + wrapper - merged 0ba1fca
 - [x] t3 LSP protocol features - merged 44870a7
 - [x] t4 app icon + Zed UI views - merged 1869a72
-- [ ] t5 language packs + tree-sitter wiring - merged
-- [ ] t6 Zed chrome + LSP UI wiring - merged
+- [x] t5 language packs + tree-sitter wiring - merged b9f284d
+- [x] t7 fast project search + file index - merged 0218cf4
+- [ ] t6a editor area: tabs, find bar, LSP UI - merged
+- [ ] t6b window chrome + palettes + render - merged
+- [ ] t6c wire status/commands/ui-check - merged
 - [ ] security-reviewer: no open critical/high
 - [ ] verifier: all Done checks PASS
 - [ ] reviewer: SHIP
-Status: BUILDING (B1 merged 20:10, B2 started)
+Status: BUILDING (B2 merged 20:45, B3 started)

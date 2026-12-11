@@ -59,6 +59,12 @@ Layout: unified title bar (traffic lights inside, project name + git branch), le
 - UI/ (t4): Pal, Style (`Style.pal(appearance)`, `color(for: capture)` with dot fallback), StyledView, TabItem/TabBar, StatusInfo/StatusBar, ListRow/ListView/PalettePanel/fuzzyFilter, CardView/HoverPopover/CompletionList (move()/pick()), FindOptions/FlatButton/FindBar, `renderUIPreview(to:)`.
 - Worktrees start from e91fcd7 (origin/main), NOT feat/fast-ide: every coder must `git rebase feat/fast-ide` first.
 
+## Merged in B2
+- Languages.swift (t5): `LanguagePack` table, `Lang` = thin wrapper over a pack (go rust js jsx ts tsx md json yaml). Per-Doc tree-sitter session (SyntaxState, startSyntax, syntaxEdited, takeRepaint). Colors: `Style.pal(appearance).color(for: capture)` as temporary attributes; LSP tokens on top for type/function/method/enumMember/parameter/property only.
+- Editor.swift: didProcessEditing -> client.edit per edit; debounced path only refreshTokens. Doc.readOnlyReason (invalid UTF-8), Doc.large (> 8 MB: no TS, no LSP), Doc.loaded. main.swift `alertSink` for headless tests.
+- Search.swift/FileIndex.swift (t7): `RgRun.start(args, exe:, parse:, onBatch:, onEnd:)`, `cancel()`; `FileIndex.shared.paths/refresh/search(root, query, limit, done:)`, `FileIndex.rows(paths, query:) -> [ListRow]`; `searchSelfTest()`, `searchBench(root:)` (run on main). PalettePanel filter is sync: use FileIndex.search and set items in done.
+- Bench numbers: 100 MB first chunk ~30-60 ms; big.go edit p95 ~11 ms.
+
 ## Commands
 - Build: `swift build 2>&1 | tail -30` (release: `swift build -c release`).
 - Tests: `.build/debug/lide --selftest` -> prints "selftest ok" (precondition crash = fail). Add new checks to selfTest or a function it calls.
