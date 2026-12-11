@@ -31,6 +31,12 @@ Spec: spec.md (same folder). Repo: /Volumes/T9/code/lide. Branch: feat/fast-ide.
 - LSP.swift:88 `init(exe: String, args: [String], root: URL, path: [String]) {`
 - Highlight.swift:139 `func decodeTokens(_ data: [Int], lineStarts: [Int], legend: [String], length: Int) -> [(NSRange, String)]`
 
+## Frozen Doc interface during B1 (t1 must keep, t3 may only call these)
+- `Doc(url: URL, text: String)` sync init (headless use in lspCheck).
+- `d.starts: [Int]` line start UTF-16 offsets (may be computed lazily, must be correct when read).
+- `d.position(...)` and `d.paintWindow()` as today (Editor.swift), `d.textView`, `d.lang`, `d.url`, `d.version`.
+- t1 may add `d.text: NSString` snapshot; t3 must not rely on it. Merge order: t1 first, then t3 rebases.
+
 ## Tree-sitter facts (research, 2026-12-11)
 - Core v0.27.2 (MIT). Vendor lib/include/tree_sitter/api.h + lib/src/** (skip wasm-stdlib). Compile ONLY lib/src/lib.c (amalgamation; others are #included -> exclude or duplicate symbols). Wasm off by not defining TREE_SITTER_FEATURE_WASM. Defines: _POSIX_C_SOURCE=200112L, _DEFAULT_SOURCE, _DARWIN_C_SOURCE; headerSearchPath src; C11. ABI accepts 13-15.
 - Grammars (MIT): go v0.25.0 (no scanner.c), rust v0.24.2, javascript v0.25.0 (+highlights-jsx.scm), typescript v0.23.2 (ABI 14; typescript/src + tsx/src + common/scanner.h, scanners include "../../common/scanner.h" keep layout).

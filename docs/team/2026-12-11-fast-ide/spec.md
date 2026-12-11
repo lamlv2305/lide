@@ -38,11 +38,13 @@ no plugin marketplace, no web tech, few features done very fast.
 ## Done checks (verifier runs these; commands in context.md)
 1. `swift build -c release` -> exit 0, no new warnings in our files.
 2. `.build/release/lide --selftest` -> prints "selftest ok", exit 0 (covers tree-sitter parse + highlight captures for go/rust/js/ts/tsx, language pack lookup by extension, LSP framing, indent).
-3. `.build/release/lide --bench-open <100MB file>` -> prints first-chunk ms < 300 and max main-thread block ms < 50.
-4. `.build/release/lide --bench-edit <50k-line .go>` -> prints p95 keystroke ms < 16.
+3. `.build/release/lide --bench-open <100MB file> --png <out.png>` (timed region includes ensureLayout + display) -> PNG not blank; prints first-chunk ms < 300 and max main-thread block ms < 50.
+4. `.build/release/lide --bench-edit <50k-line .go>` (each step includes layout + display of visible rect) -> prints p95 keystroke ms < 16.
 5. `.build/release/lide --lsp-check <file.go>` with gopls on PATH -> prints OK for: semanticTokens, diagnostics (on a file with a planted error), definition, hover, completion.
 6. `LIDE_LSP_PATH=/usr/bin:/bin .build/release/lide --lsp-check x.rs` -> prints "rust-analyzer not found", exit 0 (graceful). `LIDE_LSP_PATH` replaces the whole server search path (no login shell, no Homebrew dirs).
-7. `scripts/verify-thirdparty.sh` (offline) -> sha256 of every vendored file matches `ThirdParty/tree-sitter/SHA256SUMS`; `ThirdParty/tree-sitter/SOURCES.md` lists repo, tag and tag commit SHA for each; exit 0.
+7. `scripts/verify-thirdparty.sh` (offline) -> fails on any compiled .c/.h not listed; sha256 of every vendored file matches `ThirdParty/tree-sitter/SHA256SUMS`; `ThirdParty/tree-sitter/SOURCES.md` lists repo, tag and tag commit SHA for each; exit 0.
 8. `./make-app.sh` -> build/lide.app exists with `Contents/Resources/AppIcon.icns` and Info.plist `CFBundleIconFile`.
 9. Launch app on this repo (one launch, kill by PID after): screenshot shows One Dark UI, project panel, tabs, status bar; open a .go file -> colored; Cmd-P and Shift-Cmd-P open palettes. (Ask human before many launches.)
 10. `rg -n "URLSession|curl|dlopen|NSBundle\(path" Sources` -> no runtime download or dynamic code load.
+11. `.build/release/lide --render <dir> <fixture go project with planted error>` -> PNG shows Zed-style window, colored Go, squiggle under the error, status bar error count 1.
+12. `.build/release/lide --ui-check <fixture go project>/main.go` (headless, through EditorArea) -> prints "definition: OK", "hover: OK", "completion: OK", "diagnostics: OK".

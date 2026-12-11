@@ -22,6 +22,11 @@ Spec: spec.md. Brief: context.md. Size L, run as 3 batches, every merge leaves a
 - B3: t6 spine: Zed chrome + LSP UI wiring (needs t4, t5 merged)
 - Then: security-reviewer -> verifier -> reviewer.
 
+## Time boxes (GMT+7) and cut rule
+- B1 merged by 23:30; B2 merged by 03:30; B3 merged by 07:00; security + verify + review 07:00-09:30; report by 09:45.
+- When a box runs out: merge whatever builds and passes selftest, move the rest to "open items".
+- t6 drop order if late: completion popup -> hover popover -> find-bar restyle (keep diagnostics, definition, palettes, chrome).
+
 ## Done check coverage
 | Check | Task |
 |---|---|
@@ -35,6 +40,8 @@ Spec: spec.md. Brief: context.md. Size L, run as 3 batches, every merge leaves a
 | 8 app icon | t4 |
 | 9 UI screenshot | t4 (views), t6 (wiring) |
 | 10 no downloads | all (rule in brief) |
+| 11 render with diagnostics | t6 |
+| 12 ui-check | t6 |
 
 ## Status board
 - [ ] t1 spine perf + benches - merged
