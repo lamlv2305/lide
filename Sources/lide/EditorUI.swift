@@ -177,6 +177,8 @@ extension EditorArea {
         findBar.onNext = { [weak self] in self?.findNext() }
         findBar.onPrev = { [weak self] in self?.findPrevious() }
         findBar.onClose = { [weak self] in self?.closeFind() }
+        findBar.onReplace = { [weak self] in self?.replaceCurrent() }
+        findBar.onReplaceAll = { [weak self] in self?.replaceAll() }
     }
 
     func wire(_ d: Doc) {
@@ -239,6 +241,7 @@ extension EditorArea {
 
     func docShown(_ d: Doc) {
         emitStatus()
+        findBar.replaceEnabled = canReplace
         if !findBar.isHidden { runFind() }
     }
 
@@ -303,16 +306,23 @@ extension EditorArea {
         case 3: findPrevious()
         case 7: // use selection for find
             if let d = current { let s = d.textView.selectedRange(); if s.length > 0 { findBar.set(query: d.ns.substring(with: s)); if !findBar.isHidden { runFind() } } }
-        default: showFind() // 1 find, 12 replace (no replace yet)
+        case 12: showFind(replace: true)
+        default: showFind()
         }
     }
 
-    func showFind() {
+    /// Replace needs a doc we may edit as a whole: loaded, not over 8 MB, not read-only.
+    var canReplace: Bool {
+        guard let d = current else { return false }
+        return d.loaded && !d.large && d.readOnlyReason == nil && d.textView.isEditable
+    }
+
+    func showFind(replace: Bool = false) {
         guard let d = current else { return }
-        if findBar.isHidden {
-            findBar.isHidden = false
-            findHeight.constant = Style.findH
-        }
+        if replace { findBar.showsReplace = true }
+        findBar.replaceEnabled = canReplace
+        findHeight.constant = Style.findH * (findBar.showsReplace ? 2 : 1)
+        if findBar.isHidden { findBar.isHidden = false }
         let sel = d.textView.selectedRange()
         if sel.length > 0, sel.length < 200 {
             let s = d.ns.substring(with: sel)
@@ -379,6 +389,57 @@ extension EditorArea {
         let sel = d.textView.selectedRange()
         let idx = ui.matches.firstIndex { $0.location >= sel.location } ?? max(ui.matches.count - 1, 0)
         findBar.setCount(current: min(idx + 1, ui.matches.count), total: ui.matches.count)
+    }
+
+    /// Text a match turns into: the replacement as typed, or with $1 style groups in regex mode.
+    private func replacementText(_ re: NSRegularExpression, _ m: NSTextCheckingResult, _ s: String) -> String {
+        let t = findBar.replacement
+        return re.replacementString(for: m, in: s, offset: 0, template: findBar.options.regex ? t : NSRegularExpression.escapedTemplate(for: t))
+    }
+
+    /// If the selection is a match, replace it; then select the next match (wrapping). Goes through insertText: one normal edit.
+    func replaceCurrent() {
+        guard canReplace, let d = current, let re = FindEngine.regex(findBar.options) else { return }
+        let sel = d.textView.selectedRange(), s = d.ns as String
+        var from = sel.location
+        if sel.length > 0, let m = re.firstMatch(in: s, options: [.anchored, .withTransparentBounds], range: sel), m.range == sel {
+            let rep = replacementText(re, m, s)
+            d.textView.insertText(rep, replacementRange: sel)
+            from = sel.location + (rep as NSString).length
+        }
+        let ns = d.ns, str = ns as String
+        func first(_ r: NSRange) -> NSRange? {
+            var hit: NSRange?
+            re.enumerateMatches(in: str, options: [.withTransparentBounds], range: r) { m, _, stop in
+                if let m, m.range.length > 0 { hit = m.range; stop.pointee = true }
+            }
+            return hit
+        }
+        from = min(from, ns.length)
+        guard let t = first(NSRange(location: from, length: ns.length - from)) ?? first(NSRange(location: 0, length: ns.length)) else { findBar.setCount(current: 0, total: 0); return }
+        d.textView.setSelectedRange(t)
+        d.textView.scrollRangeToVisible(t)
+        d.textView.showFindIndicator(for: t)
+    }
+
+    /// Every match at once, as ONE edit from the first match to the last: one undo step, one change for LSP and tree-sitter.
+    @discardableResult
+    func replaceAll() -> Int {
+        guard canReplace, let d = current, let re = FindEngine.regex(findBar.options) else { return 0 }
+        let ns = d.ns, s = ns as String
+        var out = "", n = 0, start = 0, end = 0
+        re.enumerateMatches(in: s, options: [], range: NSRange(location: 0, length: ns.length)) { m, _, _ in
+            guard let m, m.range.length > 0 else { return }
+            if n == 0 { start = m.range.location; end = start }
+            out += ns.substring(with: NSRange(location: end, length: m.range.location - end)) + replacementText(re, m, s)
+            end = NSMaxRange(m.range)
+            n += 1
+        }
+        guard n > 0 else { return 0 }
+        d.textView.insertText(out, replacementRange: NSRange(location: start, length: end - start))
+        d.textView.setSelectedRange(NSRange(location: start, length: 0))
+        d.textView.scrollRangeToVisible(NSRange(location: start, length: 0))
+        return n
     }
 
     func findNext() { step(forward: true) }
@@ -799,6 +860,15 @@ func runUICheck(path: String) -> Int32 {
     tv.setSelectedRange(NSRange(location: 0, length: 0))
     area.findNext()
     report("find", found && tv.selectedRange().length == (plan.name as NSString).length, "\(area.ui.matches.count) matches, next selects \(tv.selectedRange())")
+
+    // replace: all matches in one edit, then the text is the same as a plain string replace
+    area.showFind(replace: true)
+    let before = d.ns as String
+    area.findBar.set(query: plan.name)
+    area.findBar.setReplacement(plan.name + "R")
+    let want = before.replacingOccurrences(of: plan.name, with: plan.name + "R")
+    let n = area.replaceAll()
+    report("replace", n >= 2 && (d.ns as String) == want, "\(n) replaced, text matches a plain replace: \((d.ns as String) == want)")
     area.closeFind()
 
     hub.shutdown()
@@ -885,6 +955,7 @@ func editorUISelfTest() {
     precondition((tv as! EditorTextView).guideColor.usingColorSpace(.genericGray)!.whiteComponent > 0.5, "guides are light on a dark editor")
     diskSelfTest()
     reviewSelfTest()
+    replaceSelfTest()
     trustStatusSelfTest()
     print("editor ui selftest ok")
 }
@@ -1124,4 +1195,75 @@ func reviewSelfTest() {
     precondition(d.textView.selectedRange() == NSRange(location: 0, length: 0), "caret still at the top after the load: \(d.textView.selectedRange())")
     area.open(make("tiny.txt", "a\nb\n"))
     precondition(area.current!.textView.selectedRange() == NSRange(location: 0, length: 0), "caret at the top of a small file")
+}
+
+/// Find and Replace: one match, all matches with regex groups, undo, the LSP feed, and the places it must stay off.
+func replaceSelfTest() {
+    let wasActive = Bench.active
+    Bench.active = true
+    let dir = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("lide-replace-\(getpid())")
+    try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { Bench.active = wasActive; try? FileManager.default.removeItem(at: dir) }
+    let area = EditorArea()
+    let win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 700), styleMask: [.titled], backing: .buffered, defer: false)
+    win.contentView = area.view
+    win.contentView?.layoutSubtreeIfNeeded()
+    func make(_ name: String, _ s: String) -> URL { let u = dir.appendingPathComponent(name); try? s.write(to: u, atomically: true, encoding: .utf8); return u }
+    let src = "package x\n\nfunc a() int { return 1 }\nfunc b() int { return 2 }\n// foo foo\n"
+    area.open(make("r.go", src))
+    let d = area.current!, tv = d.textView
+    func spin(_ secs: Double, until ok: () -> Bool) {
+        let end = Date(timeIntervalSinceNow: secs)
+        while !ok() && Date() < end { RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.01)) }
+    }
+    spin(10) { d.syntax.ts != nil }
+    precondition(d.syntax.ts != nil, "first parse")
+    func caps(_ t: TSDoc, _ s: NSString) -> String { t.highlight(NSRange(location: 0, length: s.length)).map { "\($0.0.location),\($0.0.length),\($0.1)" }.joined(separator: ";") }
+    let shadow = LSPShadow(d.ns.copy() as! NSString, version: 1)
+    d.editHook = { r, delta, t in precondition(shadow.applyEdit(edited: r, delta: delta, text: t) != nil, "shadow refused \(r) \(delta)") }
+    func inSync(_ what: String) { precondition(shadow.text as String == d.ns as String, "LSP shadow == text after \(what)") }
+    area.finder(12)
+    precondition(!area.findBar.isHidden && area.findBar.showsReplace && area.findHeight.constant == Style.findH * 2, "tag 12 opens find with the replace row")
+    // one at a time: replace the selected match, the next one gets selected
+    area.findBar.set(query: "foo")
+    area.findBar.setReplacement("bar")
+    tv.setSelectedRange(NSRange(location: 0, length: 0))
+    area.replaceCurrent()
+    precondition(d.ns.substring(with: tv.selectedRange()) == "foo" && tv.selectedRange().location == (d.ns as String as NSString).range(of: "foo").location, "first Replace only selects the first match")
+    area.replaceCurrent()
+    precondition((d.ns as String).hasSuffix("// bar foo\n") && d.ns.substring(with: tv.selectedRange()) == "foo", "Replace swaps the selected match, selects the next: \((d.ns as String).debugDescription)")
+    inSync("replace one")
+    // regex with groups, all at once
+    area.findBar.set(query: #"func (\w+)\(\) int"#)
+    area.findBar.setReplacement("func $1(x int) int")
+    // (regex mode is a toggle button: set through the options the bar reports)
+    area.findBar.setRegex(true)
+    let before = d.ns as String
+    let n = area.replaceAll()
+    precondition(n == 2 && (d.ns as String) == before.replacingOccurrences(of: "() int", with: "(x int) int"), "regex replace all with $1: \((d.ns as String).debugDescription)")
+    inSync("replace all")
+    let now = d.ns.copy() as! NSString
+    precondition(caps(d.syntax.ts!, now) == caps(TSDoc(.go, text: now), now), "tree-sitter follows the replace")
+    // a literal "$1" stays literal when regex is off
+    area.findBar.setRegex(false)
+    area.findBar.set(query: "bar")
+    area.findBar.setReplacement("$1")
+    spin(0.05) { false } // close the undo group of the edits before
+    _ = area.replaceAll()
+    spin(0.05) { false }
+    precondition((d.ns as String).hasSuffix("// $1 foo\n"), "no regex: the replacement is plain text")
+    inSync("literal replace")
+    // undo: put back as the reverse edit (a headless text view registers no undo); redo through the same path
+    precondition(d.undo.canUndo, "replace all registered undo")
+    d.undo.undo()
+    precondition((d.ns as String).hasSuffix("// bar foo\n") && d.undo.canUndo, "ONE undo step undoes the whole replace all: \((d.ns as String).debugDescription)")
+    inSync("undo")
+    // off for read-only and large docs
+    var bad = Data("a foo b\n".utf8); bad.append(0xFF)
+    try? bad.write(to: dir.appendingPathComponent("bad.bin"))
+    alertSink = { _ in }
+    area.open(dir.appendingPathComponent("bad.bin"))
+    alertSink = nil
+    area.findBar.set(query: "foo"); area.findBar.setReplacement("z")
+    precondition(area.current!.readOnlyReason != nil && !area.canReplace && area.replaceAll() == 0 && (area.current!.ns as String).contains("foo"), "read-only: replace is off")
 }
