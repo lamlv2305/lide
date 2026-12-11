@@ -45,3 +45,7 @@
 - Chosen: do not merge r7; own-window capture is blank without Screen Recording permission (1 launch tried, self-exited).
 - Rejected: merging unproven capture code (dlsym lookup of deprecated API).
 - Risks accepted: live window behavior verified only by offscreen --render of the real window. Human to check live once. Who: leader.
+
+## 2026-12-11 Revert r7 that slipped in with r10 merge; accept Replace All apply cost
+- r7 commit 3c93faa rode in with the r10 merge (same worktree branch). Reverted per the earlier decision. Lesson: check `git log feat..branch` before each merge.
+- Replace All: build off main, apply as ONE edit from first to last match -> ~0.5 s main block for thousands of matches in 0.8-2 MB files (reparse + LSP edit of span). Accepted: rare explicit action, capped by 8 MB, correct result, one undo step. Upgrade path: per-match edits in one undo group with batched reparse. Who: leader.
