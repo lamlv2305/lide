@@ -644,7 +644,6 @@ func lspCheck(_ path: String) -> Never {
     for (r, t) in d.tokens.prefix(5) { print("  \(t): \((text as NSString).substring(with: r))") }
 
     // incremental sync: type an error at the end of the file, then expect a diagnostic and no resync
-    let version = d.version + 1
     let at = (text as NSString).length
     d.textView.textStorage?.replaceCharacters(in: NSRange(location: at, length: 0), with: plan.bad)
     // no client.edit here: the Doc feeds every storage edit to its client itself (didProcessEditing)

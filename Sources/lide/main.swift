@@ -19,7 +19,7 @@ if let i = args.firstIndex(of: "--bench-open"), i + 1 < args.count {
 }
 if let i = args.firstIndex(of: "--bench-edit"), i + 1 < args.count { Bench.edit(args[i + 1]) }
 if let i = args.firstIndex(of: "--ui-check"), i + 1 < args.count { exit(runUICheck(path: args[i + 1])) }
-if let i = args.firstIndex(of: "--render"), i + 2 < args.count { renderMain(dir: args[i + 1], project: args[i + 2], file: i + 3 < args.count ? args[i + 3] : nil) }
+if args.contains("--render") { renderMain(args: args) }
 
 let app = NSApplication.shared
 let appDelegate = AppDelegate()
