@@ -54,6 +54,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     let rootView = RootView()
     let palettes = PaletteHost()
     var headless = false // --render: no frame autosave
+    let live = CommandLine.arguments.contains("--live-shot") // real window, but leave the user's saved frame and last folder alone
     private var appearanceObs: NSKeyValueObservation?
 
     /// Window, panels and wiring. No ordering front, no activation: --render uses it too.
@@ -69,7 +70,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         appearanceObs = window.observe(\.effectiveAppearance) { [weak self] _, _ in
             DispatchQueue.main.async { guard let self else { return }; self.editor.docs.forEach { self.editor.paint($0) } }
         }
-        if !headless { window.center(); window.setFrameAutosaveName("main") }
+        if !headless { window.center(); if !live { window.setFrameAutosaveName("main") } }
         rootView.split.addArrangedSubview(tree.scroll)
         rootView.split.addArrangedSubview(editor.view)
         window.contentView = rootView
@@ -110,16 +111,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
         // lide [folder | file]; no arg: reopen last folder, else ask
         var isDir: ObjCBool = false
-        if let p = args.dropFirst().first(where: { !$0.hasPrefix("-") }),
+        let liveArgs = args.firstIndex(of: "--live-shot").map { Array(args[($0 + 1)...]) } ?? []
+        if let p = live ? (liveArgs.count > 1 ? liveArgs[1] : nil) : args.dropFirst().first(where: { !$0.hasPrefix("-") }),
            FileManager.default.fileExists(atPath: p, isDirectory: &isDir) {
             let url = URL(fileURLWithPath: p).standardizedFileURL
-            if isDir.boolValue { openRoot(url) } else { openRoot(url.deletingLastPathComponent()); trace("tree root set"); editor.open(url); trace("file opened") }
+            if live { openRoot(url); LSPHub.trustForThisRun(url) } // a flag the user typed
+            if isDir.boolValue { if !live { openRoot(url) } } else { openRoot(url.deletingLastPathComponent()); trace("tree root set"); editor.open(url); trace("file opened") }
         } else if let last = UserDefaults.standard.string(forKey: "lastRoot"),
                   FileManager.default.fileExists(atPath: last) {
             openRoot(URL(fileURLWithPath: last))
         } else {
             DispatchQueue.main.async { self.openFolder(nil) }
         }
+        if live { liveShot(liveArgs) }
         trace("file visible")
         DispatchQueue.main.async { LSPHub.shared.resolvePath(); self.git.refresh() } // after the window and file are up
         if args.contains("--snap") { // tests: write the window number for a screenshot, then quit
@@ -185,6 +189,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     func editCheck() {
         func spin(_ s: Double) { RunLoop.main.run(until: Date() + s) }
         func check(_ ok: Bool, _ what: String) { if !ok { print("FAIL: \(what)"); exit(1) } }
+        if let root = search.root { LSPHub.trustForThisRun(root) } // a flag the user typed: servers may run, not saved
         guard let d = editor.current else { check(false, "no open doc"); return }
         let clip = d.scroll.contentView
         check(d.scroll.scrollerStyle == .overlay && d.scroll.horizontalScroller?.scrollerStyle == .overlay, "overlay scrollbars")
@@ -269,7 +274,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         let lastFunc = ns().range(of: "func", options: .backwards)
         if lastFunc.location != NSNotFound {
             let c = d.textView.layoutManager!.temporaryAttribute(.foregroundColor, atCharacterIndex: lastFunc.location, effectiveRange: nil) as? NSColor
-            check(c == Theme.keyword, "keyword colored after scrolling to the end")
+            // tree-sitter paints Style palette colors (not Theme's dynamic ones), so compare with the palette for this appearance
+            check(c == Style.pal(d.textView.effectiveAppearance).color(for: "keyword"), "keyword colored after scrolling to the end")
         }
         if d.lsp != nil { check(d.tokenRange.contains(ns().length - 2), "LSP tokens cover the end after scrolling") }
         // no wrap: the first line (long, with tabs, in the wide test file) is one visual line
@@ -296,7 +302,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         tree.setRoot(url)
         window.title = url.lastPathComponent
         rootView.titleBar.project = url.lastPathComponent
-        UserDefaults.standard.set(url.path, forKey: "lastRoot")
+        if !live { UserDefaults.standard.set(url.path, forKey: "lastRoot") }
         git.root = url
         search.root = url
         if NSApp.isRunning { git.refresh() } // at launch this waits until the window is up

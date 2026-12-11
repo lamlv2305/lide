@@ -110,3 +110,59 @@ func renderMain(args: [String]) -> Never {
     }
     exit(0)
 }
+
+extension AppDelegate {
+    /// lide --live-shot <dir> <project> [file]: the real app on screen; saves its own window (no Screen Recording permission
+    /// needed for own windows) as live-main.png, live-palette.png, live-commands.png, then exits 0 (3 if a picture is blank,
+    /// 4 if the 9 s watchdog fires, 2 for bad arguments).
+    func liveShot(_ a: [String]) {
+        guard a.count == 2 || a.count == 3 else { FileHandle.standardError.write("usage: lide --live-shot <dir> <project> [file]\n".data(using: .utf8)!); exit(2) }
+        DispatchQueue.global().asyncAfter(deadline: .now() + 9) { _exit(4) } // never linger
+        let dir = a[0], root = URL(fileURLWithPath: a[1]).standardizedFileURL
+        if a.count == 3 { editor.open(a[2].hasPrefix("/") ? URL(fileURLWithPath: a[2]) : root.appendingPathComponent(a[2])) }
+        try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        var ok = true
+        func capture(_ name: String) {
+            guard let img = Self.windowImage(CGWindowID(self.window.windowNumber)) else {
+                print("\(name): no image"); ok = false; return
+            }
+            let lit = Self.litFraction(img)
+            print("\(name): \(img.width)x\(img.height), \(String(format: "%.1f", lit * 100))% non-black")
+            if lit < 0.01 { ok = false }
+            let rep = NSBitmapImageRep(cgImage: img)
+            try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: dir + "/" + name))
+            print("wrote", dir + "/" + name)
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+            capture("live-main.png")
+            self.showFilePalette(query: "ed")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+                capture("live-palette.png")
+                self.showCommandPalette()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                    capture("live-commands.png")
+                    exit(ok ? 0 : 3)
+                }
+            }
+        }
+    }
+
+    /// Our own window as an image. CGWindowListCreateImage is deprecated (ScreenCaptureKit needs a permission prompt), so look it up at run time.
+    static func windowImage(_ id: CGWindowID) -> CGImage? {
+        typealias Fn = @convention(c) (CGRect, UInt32, UInt32, UInt32) -> Unmanaged<CGImage>?
+        guard let sym = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CGWindowListCreateImage") else { return nil } // RTLD_DEFAULT
+        let f = unsafeBitCast(sym, to: Fn.self)
+        return f(.null, CGWindowListOption.optionIncludingWindow.rawValue, id, CGWindowImageOption.boundsIgnoreFraming.rawValue)?.takeRetainedValue()
+    }
+
+    /// Share of pixels that are not (nearly) black.
+    static func litFraction(_ img: CGImage) -> Double {
+        let w = img.width, h = img.height
+        guard w > 0, h > 0, let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue), let p = ctx.data?.assumingMemoryBound(to: UInt8.self) else { return 0 }
+        ctx.draw(img, in: CGRect(x: 0, y: 0, width: w, height: h))
+        var lit = 0
+        for i in 0..<(w * h) where p[i * 4 + 3] > 0 && (Int(p[i * 4]) + Int(p[i * 4 + 1]) + Int(p[i * 4 + 2])) > 24 { lit += 1 }
+        return Double(lit) / Double(w * h)
+    }
+}
