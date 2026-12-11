@@ -1,0 +1,49 @@
+# Plan: lide fast IDE
+Spec: spec.md. Brief: context.md. Size L, run as 3 batches, every merge leaves a buildable app.
+
+## Approach
+- Split by FILE OWNERSHIP, not by feature. Editor.swift, main.swift, Gutter.swift, Indent.swift, Highlight.swift are touched by almost every feature -> one "spine" coder owns them and works in order (t1 -> t5 -> t6), reused via SendMessage.
+- Side tracks work only in new or disjoint files, in parallel with the spine: vendor + tree-sitter wrapper (t2), LSP protocol (t3, LSP.swift only), design: icon + standalone Zed-style views (t4).
+- Measure first: t1 builds headless benches and records baseline before optimizing.
+- Highlight = tree-sitter (instant, visible range, incremental) + LSP semantic tokens layered on top. Colors via layout-manager temporary attributes.
+- Language packs: one compiled-in `LanguagePack` table (go, rust, js, jsx, ts, tsx + regex md/json/yaml). No runtime loading.
+- LSP from PATH only; `LIDE_LSP_PATH` override for tests.
+
+## Options rejected
+- SwiftTreeSitter / any SwiftPM dep: user wants managed supply chain; a ~300-line C wrapper is enough.
+- TextKit 2 / custom text view rewrite: too big for the deadline; TextKit 1 non-contiguous layout first, relax target in decisions.md if it falls short.
+- Regex-only highlighting: user chose tree-sitter.
+- Downloading LSP servers: user chose PATH only.
+- Shipping .scm queries as SwiftPM resources: make-app.sh copies only the binary; queries are embedded as generated Swift strings instead.
+
+## Batches
+- B1 (parallel): t1 spine perf | t2 vendor + wrapper | t3 LSP protocol | t4 icon + UI views
+- B2: t5 spine: language packs + tree-sitter + new LSP API wiring (needs t1, t2, t3 merged)
+- B3: t6 spine: Zed chrome + LSP UI wiring (needs t4, t5 merged)
+- Then: security-reviewer -> verifier -> reviewer.
+
+## Done check coverage
+| Check | Task |
+|---|---|
+| 1 build | all |
+| 2 selftest | t2 (wrapper test fn), t3 (framing), t5 (wired into selfTest) |
+| 3 bench-open | t1 |
+| 4 bench-edit | t1 (bench), t5 (incremental parse keeps it < 16 ms) |
+| 5 lsp-check gopls | t3 |
+| 6 not-found graceful | t3 |
+| 7 verify-thirdparty | t2 |
+| 8 app icon | t4 |
+| 9 UI screenshot | t4 (views), t6 (wiring) |
+| 10 no downloads | all (rule in brief) |
+
+## Status board
+- [ ] t1 spine perf + benches - merged
+- [ ] t2 vendor tree-sitter + wrapper - merged
+- [ ] t3 LSP protocol features - merged
+- [ ] t4 app icon + Zed UI views - merged
+- [ ] t5 language packs + tree-sitter wiring - merged
+- [ ] t6 Zed chrome + LSP UI wiring - merged
+- [ ] security-reviewer: no open critical/high
+- [ ] verifier: all Done checks PASS
+- [ ] reviewer: SHIP
+Status: PLANNED
