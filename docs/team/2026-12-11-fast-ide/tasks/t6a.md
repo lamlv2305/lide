@@ -6,12 +6,18 @@ Files you may change: Editor.swift, Gutter.swift, Indent.swift, Languages.swift,
 Code to look at: UI/TabBar.swift, FindBar.swift, Popovers.swift (HoverPopover, CompletionList move()/pick()), StatusBar.swift (StatusInfo); LSP.swift client definition/hover/completion + LSPHub.onDiagnostics/onStatus/statuses.
 Contract for t6b/t6c (put these exact APIs in, even if simple):
 - `EditorArea.onStatus: ((StatusInfo) -> Void)?` fired on selection change, doc switch, diagnostics change, LSP status change.
-- `EditorArea` actions callable from a command palette: `showFind()`, `goToDefinition()`, `showHover()`, `triggerCompletion()`, `closeTab()`, `nextTab()`, `prevTab()`, `openFile(_ url: URL, select: NSRange?)`.
+- `EditorArea` actions callable from a command palette: `showFind()`, `goToDefinition()`, `showHover()`, `triggerCompletion()`, `findNext()`, `findPrevious()`, `closeTab()`, `nextTab()`, `prevTab()`, `openFile(_ url: URL, select: NSRange?)`.
 - `func runUICheck(path: String) -> Int32` (in EditorUI.swift): headless (offscreen window, no app activation), opens the file through EditorArea, waits for LSP, plants an error via a real edit, then checks diagnostics arrive + squiggle attribute present, definition opens/selects the right range, hover returns text, completion list shows items; prints "diagnostics: OK", "definition: OK", "hover: OK", "completion: OK" (or FAIL/ "SKIPPED (cut)"); returns exit code. t6c wires it to --ui-check.
 Constraints: NEVER launch the GUI app. No blocking main on LSP replies. Drop stale replies (doc version/cursor moved). Large/read-only docs: no LSP UI. Keyboard: completion consumes up/down/Tab/Enter/Esc only while open.
 Check: `swift build -c release 2>&1 | tail -20 && .build/release/lide --selftest && .build/release/lide --bench-edit /Volumes/T9/cache/lide-fixtures/big.go` (p95 still < 16) + run runUICheck via a temporary main.swift hook on /private/tmp/claude-501/s/862492551110/scratchpad/gomod/main.go (copy it to your own scratch first), then REVERT the hook. Paste output.
 Drop order if late: completion -> hover (print SKIPPED (cut)).
 Out of scope: window chrome, palettes, project panel, status bar placement.
+
+Gate fixes:
+- Cmd-F/Cmd-G/Shift-Cmd-G are menu-bound to performTextFinderAction (main.swift:382,:403-406, t6b keeps them). Override `performTextFinderAction(_:)` in EditorTextView (Indent.swift) and route by sender tag (1 show, 2 next, 3 prev, 12 replace) to the FindBar; set usesFindBar = false. Add `findNext()`, `findPrevious()` to the contract.
+- Ctrl-Space is often taken by macOS input switching: also bind Opt-Esc for completion; definition also Ctrl-Opt-D (plus Cmd-click, F12).
+- In UI/* you may edit ONLY FindBar.swift and Popovers.swift (t6b must not touch those).
+- Merge gate: runUICheck must print OK lines (via temporary hook) before you report done.
 
 ## Steps
 - [ ] 1. Tabs: TabBar over the editor (open docs, active, dirty dot, close, click to switch, middle/close button), Cmd-W close, Ctrl-Tab / Cmd-Shift-[ ] switch.

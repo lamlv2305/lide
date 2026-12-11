@@ -8,6 +8,11 @@ Constraints: NEVER launch the GUI app. Commands in the palette = existing menu a
 Check: `swift build -c release 2>&1 | tail -20 && .build/release/lide --selftest && .build/release/lide --render /private/tmp/claude-501/s/862492551110/scratchpad/shots /Volumes/T9/code/lide Sources/lide/main.swift` and Read the PNGs (dark + light; window with palette open in one shot). --render must build the REAL window offscreen (no app activation, no Dock icon, no visible window), render with cacheDisplay, then exit.
 Out of scope: anything inside the editor area (t6a), status bar data (t6c).
 
+Gate fixes:
+- Do NOT rebind Cmd-F / Cmd-G / Shift-Cmd-G menu items (t6a routes performTextFinderAction to its FindBar).
+- Theme: only ADD members or change values, never rename/remove (Editor/Gutter/Indent use Theme.x). Make members dynamic `NSColor(name:dynamicProvider:)` from Style so temporary attrs follow light/dark. Remove the hard-coded .darkAqua (main.swift:61) - follow system.
+- Do NOT edit UI/FindBar.swift or UI/Popovers.swift (t6a owns them).
+
 ## Steps
 - [ ] 1. Theme -> Style mapping; window chrome; project panel look.
 - [ ] 2. Status bar placement at bottom (empty/default info until t6c).
