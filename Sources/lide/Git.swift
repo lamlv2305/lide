@@ -39,6 +39,11 @@ final class GitStatus {
 
     func refresh() {
         guard let root else { return }
+        guard LSPHub.isTrusted(root) else { // restricted: no git at all, not even rev-parse
+            branch = ""; top = nil; files = [:]; dirs = [:]; ignored = []
+            onChange()
+            return
+        }
         if running { again = true; return }
         running = true
         DispatchQueue.global(qos: .utility).async {
@@ -83,7 +88,7 @@ final class GitStatus {
     /// The file as staged in git (what VS Code diffs against), or nil if untracked or not in a repo.
     static func stagedText(_ url: URL) -> String? {
         let dir = url.deletingLastPathComponent()
-        guard !definesFilter(in: dir) else { return nil }
+        guard LSPHub.isTrusted(url), !definesFilter(in: dir) else { return nil }
         return git(["show", ":./" + url.lastPathComponent], in: dir).flatMap { String(data: $0, encoding: .utf8) }
     }
 
@@ -91,8 +96,16 @@ final class GitStatus {
 
     /// A repo's own config can name a filter (filter.x.clean) that git runs on status/show. Then we don't ask git for file states.
     /// --includes: an include.path in the repo config counts too. Global config is the user's own and is not checked.
+    /// Scopes local and worktree (.git/config, .git/config.worktree) count; global and system do not (git-lfs keeps working).
     static func definesFilter(in dir: URL) -> Bool {
-        git(["config", "--local", "--includes", "--get-regexp", #"^filter\."#], in: dir).map { !$0.isEmpty } ?? false
+        git(["config", "--show-scope", "--includes", "--get-regexp", #"^filter\."#], in: dir).map(filterIsLocal) ?? false
+    }
+
+    static func filterIsLocal(_ out: Data) -> Bool {
+        String(decoding: out, as: UTF8.self).split(separator: "\n").contains {
+            let scope = $0.prefix { $0 != "\t" && $0 != " " }
+            return scope == "local" || scope == "worktree"
+        }
     }
 
     private static func git(_ args: [String], in dir: URL) -> Data? {
@@ -114,13 +127,14 @@ final class GitStatus {
     }
 
     private static func branch(_ root: URL) -> String {
+        guard LSPHub.isTrusted(root) else { return "" }
         let b = git(["rev-parse", "--abbrev-ref", "HEAD"], in: root).flatMap { String(data: $0, encoding: .utf8) }?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         if b != "HEAD" { return b }
         return git(["rev-parse", "--short", "HEAD"], in: root).flatMap { String(data: $0, encoding: .utf8) }?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
     }
 
     private static func load(_ root: URL) -> (top: String, files: [String: GitState], ignored: Set<String>)? {
-        guard !definesFilter(in: root), let t = git(["rev-parse", "--show-toplevel"], in: root),
+        guard LSPHub.isTrusted(root), !definesFilter(in: root), let t = git(["rev-parse", "--show-toplevel"], in: root),
               let top = String(data: t, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
               let status = git(["status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignored=matching", "--ignore-submodules=all"], in: root)
         else { return nil } // not a repo, or no git
