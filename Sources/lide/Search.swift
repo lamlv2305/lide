@@ -64,45 +64,76 @@ enum Ripgrep {
     }
 }
 
-/// Runs rg and hands back whole output lines on main. cancel() kills it and drops late output.
-final class RgRun {
-    private var proc: Process?
-    private var gen = 0
+/// Splits a byte stream into lines. A chunk may end mid-line or mid-UTF-8 character: 0x0A never occurs inside
+/// a multi-byte character, so cutting on it is safe and the partial tail waits for the next chunk.
+struct LineSplitter {
+    private var buf = Data()
+    mutating func feed(_ chunk: Data) -> [Data] {
+        buf.append(chunk)
+        guard let last = buf.lastIndex(of: 10) else { return [] }
+        let lines = buf[..<last].split(separator: 10).map { Data($0) }
+        buf = Data(buf[(last + 1)...])
+        return lines
+    }
+    /// What is left at EOF (a last line without a newline).
+    mutating func finish() -> [Data] { defer { buf = Data() }; return buf.isEmpty ? [] : [buf] }
+}
 
-    func start(_ args: [String], onLines: @escaping ([Data]) -> Bool, onEnd: @escaping (String?) -> Void) {
+/// Runs a process (rg) and streams its output lines: split and parsed on the reader thread, delivered to main in
+/// batches at most every ~16 ms. cancel() kills it and drops everything still in flight.
+final class RgRun {
+    private var stop: (() -> Void)?
+
+    private final class Session<T> {
+        let lock = NSLock()
+        var items: [T] = []
+        var scheduled = false, dead = false
+    }
+
+    /// onBatch returns false when it has enough. exe is for tests; nil means rg.
+    func start<T>(_ args: [String], exe: String? = nil, parse: @escaping (Data) -> T?, onBatch: @escaping ([T]) -> Bool, onEnd: @escaping (String?) -> Void) {
         cancel()
-        guard let exe = Ripgrep.exe else { onEnd("rg not found: brew install ripgrep"); return }
-        let p = Process(), out = Pipe(), g = gen
+        guard let exe = exe ?? Ripgrep.exe else { onEnd("rg not found: brew install ripgrep"); return }
+        let p = Process(), out = Pipe(), s = Session<T>()
         p.executableURL = URL(fileURLWithPath: exe)
         p.arguments = args
         p.standardOutput = out
         p.standardError = FileHandle.nullDevice
         p.standardInput = FileHandle.nullDevice // else rg may read stdin
-        var buf = Data()
-        out.fileHandleForReading.readabilityHandler = { [weak self] h in
+        var split = LineSplitter() // only touched by the reader callback, which is serial
+        let flush: () -> Void = { [weak self] in // main
+            s.lock.lock(); let items = s.items; s.items = []; s.scheduled = false; let dead = s.dead; s.lock.unlock()
+            guard !dead, !items.isEmpty else { return }
+            if !onBatch(items) { self?.cancel(); onEnd(nil) }
+        }
+        out.fileHandleForReading.readabilityHandler = { h in
             let chunk = h.availableData
-            if chunk.isEmpty { // EOF
-                h.readabilityHandler = nil
-                DispatchQueue.main.async { if self?.gen == g { onEnd(nil) } }
-                return
-            }
-            buf.append(chunk)
-            guard let last = buf.lastIndex(of: 10) else { return } // keep a partial line for the next chunk
-            let lines = buf[..<last].split(separator: 10).map { Data($0) }
-            buf = Data(buf[(last + 1)...])
-            DispatchQueue.main.async {
-                guard let self, self.gen == g else { return }
-                if !onLines(lines) { self.cancel(); onEnd(nil) } // caller has enough
+            let isEOF = chunk.isEmpty
+            if isEOF { h.readabilityHandler = nil }
+            let parsed = (isEOF ? split.finish() : split.feed(chunk)).compactMap(parse)
+            s.lock.lock()
+            s.items += parsed
+            let schedule = !isEOF && !parsed.isEmpty && !s.scheduled && !s.dead
+            if schedule { s.scheduled = true }
+            s.lock.unlock()
+            if schedule { DispatchQueue.main.asyncAfter(deadline: .now() + 0.016, execute: flush) }
+            if isEOF {
+                DispatchQueue.main.async {
+                    flush()
+                    s.lock.lock(); let dead = s.dead; s.lock.unlock()
+                    if !dead { onEnd(nil) }
+                }
             }
         }
-        do { try p.run(); proc = p } catch { onEnd("can't run rg") }
+        stop = {
+            s.lock.lock(); s.dead = true; s.items = []; s.lock.unlock()
+            out.fileHandleForReading.readabilityHandler = nil
+            if p.isRunning { p.terminate() }
+        }
+        do { try p.run() } catch { stop = nil; onEnd("can't run rg") }
     }
 
-    func cancel() {
-        gen += 1
-        if let p = proc, p.isRunning { p.terminate() }
-        proc = nil
-    }
+    func cancel() { stop?(); stop = nil }
 }
 
 final class SearchWindow: NSPanel {
@@ -183,7 +214,7 @@ final class SearchPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate, N
         hits = []
         rows = []
         shown = []
-        if m == .files && filesRoot != root { loadFiles(root) } // ponytail: list cached until the folder changes; reopen picks new files after a refresh
+        if m == .files { loadFiles(root) } // cached list shows at once; a refresh runs off main
         queryChanged()
     }
 
@@ -198,19 +229,14 @@ final class SearchPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate, N
     func windowDidResignKey(_ n: Notification) { close() }
 
     private func loadFiles(_ root: URL) {
-        files = []
+        files = FileIndex.shared.paths(root)
         filesRoot = root
-        status.stringValue = "listing files…"
-        rg.start(Ripgrep.fileArgs(root: root.path), onLines: { [weak self] lines in
-            guard let self else { return false }
-            self.files += lines.map { String(decoding: $0, as: UTF8.self) }.map { $0.hasPrefix(root.path + "/") ? String($0.dropFirst(root.path.count + 1)) : $0 }
-            return self.files.count < 200_000
-        }, onEnd: { [weak self] err in
-            guard let self else { return }
-            self.files.sort()
-            if let err { self.status.stringValue = err }
+        if files.isEmpty { status.stringValue = "listing files…" }
+        FileIndex.shared.refresh(root) { [weak self] in
+            guard let self, self.filesRoot == root else { return }
+            self.files = FileIndex.shared.paths(root)
             if self.mode == .files { self.queryChanged() }
-        })
+        }
     }
 
     func controlTextDidChange(_ n: Notification) { queryChanged() }
@@ -219,9 +245,13 @@ final class SearchPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate, N
         let q = field.stringValue
         switch mode {
         case .files:
-            shown = Ripgrep.rank(files, q)
-            if status.stringValue != "listing files…" || !files.isEmpty { status.stringValue = "\(shown.count) of \(files.count) files" }
-            reload()
+            guard let root else { return }
+            FileIndex.shared.search(root, q) { [weak self] top, total in // ranked off main, stale answers dropped
+                guard let self, self.mode == .files else { return }
+                self.shown = top
+                if total > 0 || !self.files.isEmpty { self.status.stringValue = "\(top.count) of \(self.files.count) files" }
+                self.reload()
+            }
         case .text:
             lastText = q
             pending?.cancel()
@@ -229,7 +259,7 @@ final class SearchPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate, N
             guard q.count >= 2, let root else { hits = []; rows = []; status.stringValue = "type 2 or more characters"; reload(); return }
             let w = DispatchWorkItem { [weak self] in self?.runText(q, root) }
             pending = w
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: w)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05, execute: w) // rg streams and the old run is cancelled, so a short debounce is enough
         }
     }
 
@@ -238,9 +268,10 @@ final class SearchPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate, N
         rows = []
         status.stringValue = "searching…"
         reload()
-        rg.start(Ripgrep.textArgs(q, root: root.path), onLines: { [weak self] lines in
+        let rootPath = root.path
+        rg.start(Ripgrep.textArgs(q, root: rootPath), parse: { Ripgrep.parse($0, root: rootPath) }, onBatch: { [weak self] batch in
             guard let self else { return false }
-            for h in lines.compactMap({ Ripgrep.parse($0, root: root.path) }) { self.add(h) }
+            for h in batch { self.add(h) }
             self.reload()
             return self.hits.count < SearchPanel.maxHits
         }, onEnd: { [weak self] err in
