@@ -239,6 +239,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             check(d.marks == marksAtOpen, "bars back after undo")
         }
         d.textView.insertText("// saved\n", replacementRange: NSRange(location: 0, length: 0))
+        chmod(d.url.path, 0o755) // after open, like `chmod +x` from a terminal: save must keep the mode the file has NOW (a scratch copy is usually 644)
         NSApp.sendAction(#selector(save(_:)), to: nil, from: nil)
         check((try? String(contentsOf: d.url, encoding: .utf8)) == d.textView.string, "saved bytes match")
         check(!d.dirty, "clean after save")
