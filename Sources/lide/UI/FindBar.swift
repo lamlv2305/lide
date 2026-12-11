@@ -40,7 +40,20 @@ final class FindBar: StyledView, NSTextFieldDelegate {
     var onNext: () -> Void = {}
     var onPrev: () -> Void = {}
     var onClose: () -> Void = {}
+    var onReplace: () -> Void = {}
+    var onReplaceAll: () -> Void = {}
     private let field = NSTextField()
+    private let replaceField = NSTextField()
+    private let replaceBtn = FlatButton(), replaceAllBtn = FlatButton()
+    private var replaceRect = NSRect.zero
+    /// The second row (replacement text, Replace, All). The owner sets the bar's height to match.
+    var showsReplace = false { didSet { for v in [replaceField, replaceBtn, replaceAllBtn] as [NSView] { v.isHidden = !showsReplace }; needsLayout = true; needsDisplay = true } }
+    /// Off for read-only and large files.
+    var replaceEnabled = true { didSet { replaceField.isEnabled = replaceEnabled; replaceBtn.alphaValue = replaceEnabled ? 1 : 0.4; replaceAllBtn.alphaValue = replaceEnabled ? 1 : 0.4 } }
+    var replacement: String { replaceField.stringValue }
+    func setRegex(_ on: Bool) { toggles[2].isOn = on }
+    func setReplacement(_ s: String) { replaceField.stringValue = s }
+    func focusReplace() { window?.makeFirstResponder(replaceField); replaceField.selectText(nil) }
     private let toggles = [("Aa", "Match case"), ("ab", "Whole word"), (".*", "Regex")].map { t -> FlatButton in
         let b = FlatButton(); b.title = t.0; b.toggles = true; b.setAccessibilityLabel(t.1); return b
     }
@@ -65,6 +78,14 @@ final class FindBar: StyledView, NSTextFieldDelegate {
         field.font = Style.mono; field.delegate = self; field.placeholderString = "Find"; field.setAccessibilityLabel("Find")
         field.cell?.isScrollable = true; field.cell?.lineBreakMode = .byClipping
         addSubview(field)
+        replaceField.isBordered = false; replaceField.drawsBackground = false; replaceField.focusRingType = .none
+        replaceField.font = Style.mono; replaceField.delegate = self; replaceField.setAccessibilityLabel("Replace")
+        replaceField.cell?.isScrollable = true; replaceField.cell?.lineBreakMode = .byClipping
+        field.nextKeyView = replaceField; replaceField.nextKeyView = field
+        replaceBtn.title = "Replace"; replaceAllBtn.title = "All"
+        replaceBtn.setAccessibilityLabel("Replace"); replaceAllBtn.setAccessibilityLabel("Replace all")
+        replaceBtn.onClick = { [weak self] in self?.onReplace() }; replaceAllBtn.onClick = { [weak self] in self?.onReplaceAll() }
+        for v in [replaceField, replaceBtn, replaceAllBtn] as [NSView] { v.isHidden = true; addSubview(v) }
         for b in toggles { b.onClick = { [weak self] in self?.changed() }; addSubview(b) }
         prev.symbol = "chevron.up"; next.symbol = "chevron.down"; close.symbol = "xmark"
         prev.setAccessibilityLabel("Previous match"); next.setAccessibilityLabel("Next match"); close.setAccessibilityLabel("Close")
@@ -80,11 +101,13 @@ final class FindBar: StyledView, NSTextFieldDelegate {
         let p = pal
         field.textColor = p.text
         field.placeholderAttributedString = NSAttributedString(string: "Find", attributes: [.foregroundColor: p.placeholder, .font: Style.mono])
+        replaceField.textColor = p.text
+        replaceField.placeholderAttributedString = NSAttributedString(string: "Replace", attributes: [.foregroundColor: p.placeholder, .font: Style.mono])
     }
 
     override func layout() {
         super.layout()
-        let h = bounds.height, bs: CGFloat = 24, y = (h - bs) / 2
+        let h = Style.findH, bs: CGFloat = 24, y = (h - bs) / 2
         var r = bounds.width - Style.s8
         close.frame = NSRect(x: r - bs, y: y, width: bs, height: bs); r -= bs + 2
         next.frame = NSRect(x: r - bs, y: y, width: bs, height: bs); r -= bs
@@ -93,6 +116,10 @@ final class FindBar: StyledView, NSTextFieldDelegate {
         var tx = fieldRect.maxX - Style.s4
         for b in toggles.reversed() { tx -= bs; b.frame = NSRect(x: tx, y: y, width: bs, height: bs) }
         field.frame = NSRect(x: fieldRect.minX + Style.s8, y: (h - 18) / 2, width: tx - fieldRect.minX - Style.s12, height: 18)
+        replaceRect = fieldRect.offsetBy(dx: 0, dy: h)
+        replaceField.frame = NSRect(x: replaceRect.minX + Style.s8, y: h + (h - 18) / 2, width: replaceRect.width - 2 * Style.s8, height: 18)
+        replaceAllBtn.frame = NSRect(x: bounds.width - Style.s8 - 40, y: h + y, width: 40, height: bs)
+        replaceBtn.frame = NSRect(x: replaceAllBtn.frame.minX - 4 - 64, y: h + y, width: 64, height: bs)
     }
 
     override func draw(_ dirty: NSRect) {
@@ -103,14 +130,21 @@ final class FindBar: StyledView, NSTextFieldDelegate {
         p.bg.setFill()
         let pill = NSBezierPath(roundedRect: fieldRect.insetBy(dx: 0.5, dy: 0.5), xRadius: 6, yRadius: 6)
         pill.fill(); pill.lineWidth = 1; pill.stroke()
-        Style.text(count, x: prev.frame.minX - Style.s8, midY: bounds.midY, font: Style.uiSmall, color: p.muted, maxW: 80, right: true)
+        if showsReplace {
+            (window?.firstResponder === replaceField.currentEditor() ? p.focus : p.border).setStroke()
+            p.bg.setFill()
+            let pill2 = NSBezierPath(roundedRect: replaceRect.insetBy(dx: 0.5, dy: 0.5), xRadius: 6, yRadius: 6)
+            pill2.fill(); pill2.lineWidth = 1; pill2.stroke()
+        }
+        Style.text(count, x: prev.frame.minX - Style.s8, midY: Style.findH / 2, font: Style.uiSmall, color: p.muted, maxW: 80, right: true)
     }
 
-    func controlTextDidChange(_ n: Notification) { changed() }
+    func controlTextDidChange(_ n: Notification) { if (n.object as AnyObject) === field { changed() } }
     func controlTextDidBeginEditing(_ n: Notification) { needsDisplay = true }
     func controlTextDidEndEditing(_ n: Notification) { needsDisplay = true }
     func control(_ c: NSControl, textView: NSTextView, doCommandBy sel: Selector) -> Bool {
         switch sel {
+        case #selector(NSResponder.insertNewline(_:)) where c === replaceField: onReplace()
         case #selector(NSResponder.insertNewline(_:)): NSApp?.currentEvent?.modifierFlags.contains(.shift) == true ? onPrev() : onNext()
         case #selector(NSResponder.cancelOperation(_:)): onClose()
         default: return false
