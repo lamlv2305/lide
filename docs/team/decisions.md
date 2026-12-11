@@ -15,3 +15,9 @@
 - Rejected: single serial t6 (slower, less review/fix buffer before 10:00).
 - Risks accepted: none open; Cmd-F menu routing, Ctrl-Space conflict, Theme rename breakage, UI/* overlap all fixed in task files. Who: leader.
 - Negative rounds: 2, final verdict: PROCEED.
+
+## 2026-12-11 Security: restricted mode for untrusted folders (HIGH-1) + mediums
+- Chosen: per-doc LSP gate on resolved path components inside trusted roots (path+dev+inode, refuse / and ~); one-click trust; CLI flags trust for the run only; GOTOOLCHAIN=local; PATH absolute-only minus project dirs; symlink/regular-file/cap on open; read error -> read-only; git skip on repo filter config; framing bounds; save mtime check.
+- Rejected: per-root-only gate (bypass via Cmd-O / definition into other folders); no gate (opening a repo could run its code via rust-analyzer/tsserver).
+- Risks accepted: full env passed to child processes (user's own env, normal for editors). Trust by path+inode can still be fooled by same-inode reuse (very unlikely). Who: leader.
+- Negative rounds: 2, final verdict: PROCEED.
