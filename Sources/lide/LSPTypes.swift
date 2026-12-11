@@ -467,5 +467,8 @@ func securitySelfTest() {
     precondition(GitStatus.definesFilter(in: wt), "filter.* in config.worktree")
     precondition(GitStatus.filterIsLocal(Data("global\tfilter.lfs.clean git-lfs clean\n".utf8)) == false
                  && GitStatus.filterIsLocal(Data("global\tfilter.lfs.clean x\nlocal\tfilter.a.b c\n".utf8)), "scope parse: global ok, local not")
+    let hit = Data("local\tfilter.a.b c\n".utf8)
+    precondition(GitStatus.filterVerdict(status: 1, out: Data()) == false && GitStatus.filterVerdict(status: 0, out: hit)
+                 && GitStatus.filterVerdict(status: 129, out: Data()) && GitStatus.filterVerdict(status: 128, out: Data()), "exit code mapping fails closed")
     precondition(GitStatus.filterIsLocal(Data("worktree\tfilter.a.b c\n".utf8)), "worktree scope")
 }

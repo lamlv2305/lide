@@ -98,7 +98,13 @@ final class GitStatus {
     /// --includes: an include.path in the repo config counts too. Global config is the user's own and is not checked.
     /// Scopes local and worktree (.git/config, .git/config.worktree) count; global and system do not (git-lfs keeps working).
     static func definesFilter(in dir: URL) -> Bool {
-        git(["config", "--show-scope", "--includes", "--get-regexp", #"^filter\."#], in: dir).map(filterIsLocal) ?? false
+        guard let r = run(["config", "--show-scope", "--includes", "--get-regexp", #"^filter\."#], in: dir) else { return true }
+        return filterVerdict(status: r.status, out: r.out)
+    }
+
+    /// git config exits 0 with matches, 1 with none. Anything else (old git without --show-scope, broken repo) fails closed.
+    static func filterVerdict(status: Int32, out: Data) -> Bool {
+        status == 0 ? filterIsLocal(out) : status != 1
     }
 
     static func filterIsLocal(_ out: Data) -> Bool {
@@ -109,6 +115,10 @@ final class GitStatus {
     }
 
     private static func git(_ args: [String], in dir: URL) -> Data? {
+        run(args, in: dir).flatMap { $0.status == 0 ? $0.out : nil }
+    }
+
+    private static func run(_ args: [String], in dir: URL) -> (status: Int32, out: Data)? {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/bin/git") // ponytail: Xcode's git; read PATH if that ever matters
         // A repo's own .git/config can make status run a program (core.fsmonitor). Never allow it.
@@ -123,7 +133,7 @@ final class GitStatus {
         guard (try? p.run()) != nil else { return nil }
         let data = out.fileHandleForReading.readDataToEndOfFile()
         p.waitUntilExit()
-        return p.terminationStatus == 0 ? data : nil
+        return (p.terminationStatus, data)
     }
 
     private static func branch(_ root: URL) -> String {
