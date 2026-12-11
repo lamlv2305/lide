@@ -21,3 +21,8 @@
 - Rejected: per-root-only gate (bypass via Cmd-O / definition into other folders); no gate (opening a repo could run its code via rust-analyzer/tsserver).
 - Risks accepted: full env passed to child processes (user's own env, normal for editors). Trust by path+inode can still be fooled by same-inode reuse (very unlikely). Who: leader.
 - Negative rounds: 2, final verdict: PROCEED.
+
+## 2026-12-11 Accept check 9 as PARTIAL
+- Chosen: rely on --render offscreen PNGs of the real window (dark/light, palettes, diagnostics, hover, completion, restricted) for UI evidence; human checks the live app once.
+- Rejected: granting Screen Recording permission / more GUI launches (needs the human; memory note: no GUI spam).
+- Risks accepted: live-window-only bugs (focus, real key events, drag in title bar) unverified. Who: leader; human to confirm.

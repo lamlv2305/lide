@@ -59,6 +59,7 @@ Spec: spec.md. Brief: context.md. Size L, run as 3 batches, every merge leaves a
 - [x] s1b/s3 trust wiring + UI - merged f6575d5
 - [x] s4/s4b/s5/s3b re-check fixes - merged
 - [x] security-reviewer: no open critical/high (re-check: all fixed; new MED git filter fixed in s4/s4b)
-- [ ] verifier: all Done checks PASS
+- [x] verifier: 11/12 PASS at 0f45e07; check 9 PARTIAL (live screenshot black: Screen Recording permission; --render PNGs cover UI) -> open item for human
+- [x] t9 render hardening + warnings (verifier findings) - merged dc68f26
 - [ ] reviewer: SHIP
 Status: VERIFYING (security fixes merged; real clock 20:10 GMT+7)
