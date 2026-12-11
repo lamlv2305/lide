@@ -18,14 +18,46 @@ final class HoverPopover: CardView {
     private let tv = NSTextView()
     static let maxWidth: CGFloat = 480, maxHeight: CGFloat = 280, pad: CGFloat = 10
 
-    // Plain text; the owner may pass richer attributed text later.
+    /// Markdown-lite: code fences are dropped and their lines set in the mono font, "---" is a divider line,
+    /// inline code is mono without its backticks, "**" is dropped. Everything else is plain text.
+    static func render(_ text: String, _ p: Pal, dividerWidth: CGFloat) -> NSAttributedString {
+        let body: [NSAttributedString.Key: Any] = [.font: Style.ui, .foregroundColor: p.text]
+        let code: [NSAttributedString.Key: Any] = [.font: Style.mono, .foregroundColor: p.text]
+        let out = NSMutableAttributedString()
+        var fenced = false
+        for raw in text.components(separatedBy: "\n") {
+            let t = raw.trimmingCharacters(in: .whitespaces)
+            if t.hasPrefix("```") || t.hasPrefix("~~~") { fenced.toggle(); continue }
+            if !fenced, t.count >= 3, let c = t.first, "-*_".contains(c), t.allSatisfy({ $0 == c }) {
+                let att = NSTextAttachment()
+                att.image = NSImage(size: NSSize(width: 1, height: 1), flipped: false) { r in p.border.setFill(); r.fill(); return true }
+                att.bounds = CGRect(x: 0, y: 3, width: dividerWidth, height: 1)
+                out.append(NSAttributedString(attachment: att))
+            } else if fenced {
+                out.append(NSAttributedString(string: raw, attributes: code))
+            } else {
+                let clean = raw.replacingOccurrences(of: "**", with: "")
+                for (i, seg) in clean.components(separatedBy: "`").enumerated() where !seg.isEmpty {
+                    out.append(NSAttributedString(string: seg, attributes: i % 2 == 1 ? code : body))
+                }
+            }
+            out.append(NSAttributedString(string: "\n", attributes: body))
+        }
+        while out.length > 0, out.string.hasSuffix("\n") { out.deleteCharacters(in: NSRange(location: out.length - 1, length: 1)) }
+        return out
+    }
+
     func set(_ text: String) {
         let p = pal
-        tv.textStorage?.setAttributedString(NSAttributedString(string: text, attributes: [.font: Style.ui, .foregroundColor: p.text]))
         let w = Self.maxWidth - 2 * Self.pad
-        tv.textContainer?.containerSize = NSSize(width: w, height: .greatestFiniteMagnitude)
-        tv.layoutManager?.ensureLayout(for: tv.textContainer!)
-        let used = tv.layoutManager!.usedRect(for: tv.textContainer!).size
+        func measure(_ divider: CGFloat) -> NSSize {
+            tv.textStorage?.setAttributedString(Self.render(text, p, dividerWidth: divider))
+            tv.textContainer?.containerSize = NSSize(width: w, height: .greatestFiniteMagnitude)
+            tv.layoutManager?.ensureLayout(for: tv.textContainer!)
+            return tv.layoutManager!.usedRect(for: tv.textContainer!).size
+        }
+        let narrow = measure(1) // dividers take the width of the text, not the whole popover
+        let used = measure(max(ceil(narrow.width), 40))
         let size = NSSize(width: min(ceil(used.width) + 2 * Self.pad + 2, Self.maxWidth), height: min(ceil(used.height) + 2 * Self.pad, Self.maxHeight))
         frame.size = size; needsLayout = true
     }

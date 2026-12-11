@@ -42,7 +42,8 @@ final class Doc: NSObject, NSTextStorageDelegate {
     var large = false // over 8 MB: no LSP, later no tree-sitter
     var cancelled = false // closed while loading
     private(set) var loading = false // slices are appending: edit side effects off
-    var readOnlyReason: String? // set when the file is not valid UTF-8: shown, never saved
+    var readOnlyReason: String? // not valid UTF-8, read error, over the size cap: shown, never edited or saved
+    var onDisk: DiskStamp? // size and mtime when the file was opened (or last saved): save asks if the disk moved on
     let syntax = SyntaxState()
     var diagCounts = (errors: 0, warnings: 0) // from the last diagnostics the server published
     /// Tests and benches: called with every edit exactly like the LSP client is (range in new text, length change, new text of the range).
@@ -287,7 +288,8 @@ final class Doc: NSObject, NSTextStorageDelegate {
 
 /// Opening big files: the first chunk is decoded by open(), the rest streams in slices.
 extension Doc {
-    static let maxFile = 512 << 20, largeBytes = 8 << 20, firstChunk = 256 << 10, slice = 512 << 10
+    static var maxFile = 512 << 20 // var so tests can lower it
+    static let largeBytes = 8 << 20, firstChunk = 256 << 10, slice = 512 << 10
 
     /// Length of the part of `d` that can be shown now: up to the last newline (always a UTF-8 boundary).
     /// With no newline, everything except an unfinished UTF-8 sequence at the end.
@@ -336,8 +338,11 @@ extension Doc {
     }
 
     /// Not valid UTF-8: the text on screen is not the file, so it must never be saved.
-    func markInvalid() {
-        readOnlyReason = "not valid UTF-8"
+    func markInvalid() { markReadOnly("not valid UTF-8") }
+
+    /// The text on screen is not (all of) the file: show it, never edit it, never save it. The first reason stays.
+    func markReadOnly(_ why: String) {
+        if readOnlyReason == nil { readOnlyReason = why }
         textView.isEditable = false
     }
 
@@ -345,13 +350,13 @@ extension Doc {
     /// shrinks mid-load just ends early). `carry` is what the first chunk read past its last newline.
     /// The view is read-only until done.
     /// ponytail: a line cut by the first chunk without a newline starts the width count at 0.
-    func stream(_ fh: FileHandle, carry first: Data, done: @escaping () -> Void) {
+    func stream(_ fh: FileHandle, carry first: Data, readSoFar: Int, done: @escaping () -> Void) {
         loaded = false
         loading = true
         textView.isEditable = false
         _ = starts // make sure the cache exists, slices extend it
         let q = DispatchQueue(label: "lide.load", qos: .userInitiated)
-        var carry = first, base = textView.textStorage!.length, col = 0
+        var carry = first, base = textView.textStorage!.length, col = 0, total = readSoFar
         let tab = Prefs.tabSize
         func finish() {
             try? fh.close()
@@ -362,9 +367,12 @@ extension Doc {
         }
         func next() {
             q.async {
-                let more = (try? fh.read(upToCount: Doc.slice)) ?? Data()
+                var more = Data(), failed = false, capped = false
+                do { more = try fh.read(upToCount: Doc.slice) ?? Data() } catch { failed = true }
+                total += more.count
+                if total > Doc.maxFile { more = Data(more.prefix(max(0, more.count - (total - Doc.maxFile)))); capped = true } // a file that grew past the cap
                 let buf = carry + more
-                let eof = more.isEmpty
+                let eof = more.isEmpty || failed || capped
                 let end = eof ? buf.count : Doc.cutEnd(buf)
                 let piece = Data(buf.prefix(end))
                 carry = Data(buf.suffix(from: buf.startIndex + end))
@@ -374,6 +382,8 @@ extension Doc {
                 DispatchQueue.main.async { [self] in
                     guard !cancelled else { try? fh.close(); return }
                     if !valid { markInvalid() }
+                    if failed { markReadOnly("cut short by a read error") }
+                    if capped { markReadOnly("larger than \(Doc.maxFile >> 20) MB, only the start is shown") }
                     if s.length > 0 {
                         let ts = textView.textStorage!
                         ts.beginEditing()
@@ -433,17 +443,18 @@ final class EditorArea: NSObject, NSTextViewDelegate {
     func open(_ url: URL) {
         if let d = docs.first(where: { $0.url == url }) { show(d); return }
         let t0 = Date()
-        let size = ((try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? Int) ?? 0
-        guard size <= Doc.maxFile else {
-            alert("\(url.lastPathComponent) is \(size >> 20) MB. lide opens files up to \(Doc.maxFile >> 20) MB.")
+        let opened = DiskWrite.openRegular(url)
+        guard case .success(let (fh, stamp)) = opened else {
+            if case .failure(let err) = opened { alert(err.message(url.lastPathComponent)) }
             return
         }
-        guard let fh = try? FileHandle(forReadingFrom: url) else {
-            alert("Can't open \(url.lastPathComponent).")
-            return
-        }
+        let size = stamp.size
         // first chunk now (the rest streams in). Plain reads, not mmap: a file that changes while loading cannot crash us.
-        let head = (try? fh.read(upToCount: Doc.firstChunk)) ?? Data()
+        let head: Data
+        do { head = try fh.read(upToCount: Doc.firstChunk) ?? Data() } catch {
+            alert("Can't read \(url.lastPathComponent): \(error.localizedDescription)")
+            return
+        }
         let whole = head.count < Doc.firstChunk
         let firstEnd = whole ? head.count : Doc.cutEnd(head)
         let (text, valid) = Doc.decode(Data(head.prefix(firstEnd)))
@@ -451,6 +462,7 @@ final class EditorArea: NSObject, NSTextViewDelegate {
         let t1 = Date()
         let d = Doc(url: url, text: text as String)
         d.large = size > Doc.largeBytes
+        d.onDisk = stamp
         if !valid { d.markInvalid() }
         trace("  Doc init", since: t1)
         d.textView.delegate = self
@@ -475,7 +487,7 @@ final class EditorArea: NSObject, NSTextViewDelegate {
             try? fh.close()
             finishLoad(d)
         } else {
-            d.stream(fh, carry: Data(head.suffix(from: head.startIndex + firstEnd))) { [weak self, weak d] in if let self, let d { self.finishLoad(d) } }
+            d.stream(fh, carry: Data(head.suffix(from: head.startIndex + firstEnd)), readSoFar: head.count) { [weak self, weak d] in if let self, let d { self.finishLoad(d) } }
         }
     }
 
@@ -724,8 +736,17 @@ final class EditorArea: NSObject, NSTextViewDelegate {
     private func save(_ d: Doc) -> Bool {
         guard d.loaded else { alert("\(d.url.lastPathComponent) is still loading."); return false }
         if let why = d.readOnlyReason { alert("\(d.url.lastPathComponent) is read-only: \(why). Saving would change the file's bytes."); return false }
+        // write through a symlink to the real file, and never over a file that changed on disk since we read it, unless the user says so
+        let target = d.url.resolvingSymlinksInPath()
+        let now = DiskWrite.stamp(target.path)
+        if let was = d.onDisk, let now, now.changed(from: was) {
+            let name = d.url.lastPathComponent
+            guard DiskWrite.confirm("\(name) changed on disk since you opened it. Overwrite it with the text in the editor?") else { return false }
+        }
         do {
-            try d.textView.string.write(to: d.url, atomically: true, encoding: .utf8)
+            let data = Data((d.ns as String).utf8)
+            try DiskWrite.writeAtomically(data, to: target, mode: now?.mode)
+            d.onDisk = DiskWrite.stamp(target.path)
             d.dirty = false
             updateTabs()
             onSaved()
