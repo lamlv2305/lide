@@ -573,6 +573,83 @@ extension EditorArea {
     }
 }
 
+// MARK: disk: open and save safety
+
+/// Size and mtime of a file, to notice that it changed under us.
+struct DiskStamp: Equatable {
+    var sec: Int, nsec: Int, size: Int, mode: mode_t
+    init(_ st: stat) { sec = Int(st.st_mtimespec.tv_sec); nsec = Int(st.st_mtimespec.tv_nsec); size = Int(st.st_size); mode = st.st_mode }
+    func changed(from o: DiskStamp) -> Bool { sec != o.sec || nsec != o.nsec || size != o.size }
+}
+
+enum DiskWrite {
+    enum OpenError: Error {
+        case cannotOpen(String), notRegular, tooBig(Int)
+        func message(_ name: String) -> String {
+            switch self {
+            case .cannotOpen(let why): "Can't open \(name): \(why)."
+            case .notRegular: "\(name) is not a regular file (a folder, pipe or device), so lide does not open it."
+            case .tooBig(let n): "\(name) is \(n >> 20) MB. lide opens files up to \(Doc.maxFile >> 20) MB."
+            }
+        }
+    }
+
+    static func stamp(_ path: String) -> DiskStamp? {
+        var st = stat()
+        return stat(path, &st) == 0 ? DiskStamp(st) : nil
+    }
+
+    /// Resolve symlinks, open without blocking (a FIFO must not hang us), and require a regular file by asking the open handle.
+    static func openRegular(_ url: URL) -> Result<(FileHandle, DiskStamp), OpenError> {
+        let fd = Darwin.open(url.resolvingSymlinksInPath().path, O_RDONLY | O_NONBLOCK | O_CLOEXEC)
+        guard fd >= 0 else { return .failure(.cannotOpen(String(cString: strerror(errno)))) }
+        var st = stat()
+        guard fstat(fd, &st) == 0, st.st_mode & S_IFMT == S_IFREG else { Darwin.close(fd); return .failure(.notRegular) }
+        guard Int(st.st_size) <= Doc.maxFile else { Darwin.close(fd); return .failure(.tooBig(Int(st.st_size))) }
+        return .success((FileHandle(fileDescriptor: fd, closeOnDealloc: true), DiskStamp(st)))
+    }
+
+    /// Tests set this to answer "overwrite?"; with only alertSink set the message is reported and the answer is no.
+    static var confirmHook: ((String) -> Bool)?
+
+    static func confirm(_ message: String) -> Bool {
+        if let h = confirmHook { return h(message) }
+        if alertSink != nil { alert(message); return false }
+        let a = NSAlert()
+        a.messageText = message
+        a.addButton(withTitle: "Cancel")
+        a.addButton(withTitle: "Overwrite")
+        return a.runModal() == .alertSecondButtonReturn
+    }
+
+    /// Temp file next to the target (private until complete), same permission bits as the file it replaces, then rename.
+    /// ponytail: owner, ACLs and extended attributes of the old file are not carried over.
+    static func writeAtomically(_ data: Data, to target: URL, mode: mode_t?) throws {
+        let tmp = target.deletingLastPathComponent().path + "/." + target.lastPathComponent + ".lide-\(getpid())"
+        let fd = Darwin.open(tmp, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o600)
+        guard fd >= 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno), userInfo: [NSLocalizedDescriptionKey: String(cString: strerror(errno))]) }
+        func fail() -> NSError {
+            let e = errno
+            Darwin.close(fd)
+            unlink(tmp)
+            return NSError(domain: NSPOSIXErrorDomain, code: Int(e), userInfo: [NSLocalizedDescriptionKey: String(cString: strerror(e))])
+        }
+        var off = 0
+        while off < data.count {
+            let n = data.withUnsafeBytes { Darwin.write(fd, $0.baseAddress! + off, data.count - off) }
+            if n < 0 { if errno == EINTR { continue }; throw fail() }
+            off += n
+        }
+        guard fsync(fd) == 0, fchmod(fd, (mode ?? 0o644) & 0o7777) == 0 else { throw fail() }
+        Darwin.close(fd)
+        guard rename(tmp, target.path) == 0 else {
+            let e = errno
+            unlink(tmp)
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(e), userInfo: [NSLocalizedDescriptionKey: String(cString: strerror(e))])
+        }
+    }
+}
+
 // MARK: --ui-check
 
 /// Per language: code with a declaration and a use, and an error to type in.
@@ -773,5 +850,111 @@ func editorUISelfTest() {
     precondition((tv as! EditorTextView).guideColor.usingColorSpace(.genericGray)!.whiteComponent < 0.5, "guides are dark on a light editor")
     tv.appearance = NSAppearance(named: .darkAqua)
     precondition((tv as! EditorTextView).guideColor.usingColorSpace(.genericGray)!.whiteComponent > 0.5, "guides are light on a dark editor")
+    diskSelfTest()
     print("editor ui selftest ok")
+}
+
+/// Open and save safety (MED-2, MED-3, save checks) and the hover text renderer.
+func diskSelfTest() {
+    func spin(_ secs: Double, until ok: () -> Bool) {
+        let end = Date(timeIntervalSinceNow: secs)
+        while !ok() && Date() < end { RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.01)) }
+    }
+    // hover: no fences, no backticks, code in mono, a divider attachment
+    let md = "```go\nfunc f() int\n```\n---\nUse `f` for **speed**"
+    let hv = HoverPopover.render(md, Style.oneDark, dividerWidth: 50)
+    let hs = hv.string
+    precondition(!hs.contains("`") && !hs.contains("**") && hs.hasPrefix("func f() int\n") && hs.hasSuffix("Use f for speed"), "hover text: \(hs.debugDescription)")
+    precondition((hv.attribute(.font, at: 0, effectiveRange: nil) as? NSFont)?.isFixedPitch == true, "code line is mono")
+    precondition((hv.attribute(.font, at: hs.count - 1, effectiveRange: nil) as? NSFont)?.isFixedPitch == false, "prose is not mono")
+    var att = false
+    hv.enumerateAttribute(.attachment, in: NSRange(location: 0, length: hv.length)) { v, _, _ in if v != nil { att = true } }
+    precondition(att, "--- becomes a divider")
+    precondition(HoverPopover.render("plain text", Style.oneDark, dividerWidth: 5).string == "plain text", "plain stays plain")
+
+    var alerts: [String] = []
+    alertSink = { alerts.append($0) }
+    let saveMax = Doc.maxFile
+    let dir = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("lide-disk-\(getpid())")
+    try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { alertSink = nil; DiskWrite.confirmHook = nil; Doc.maxFile = saveMax; try? FileManager.default.removeItem(at: dir) }
+    let area = EditorArea()
+    func file(_ name: String, _ s: String, mode: mode_t = 0o644) -> URL {
+        let u = dir.appendingPathComponent(name)
+        try? s.write(to: u, atomically: true, encoding: .utf8)
+        chmod(u.path, mode)
+        return u
+    }
+    func read(_ u: URL) -> String { (try? String(contentsOf: u, encoding: .utf8)) ?? "" }
+
+    // MED-2: folders, pipes and over-size files are refused; nothing hangs
+    area.open(dir)
+    precondition(area.docs.isEmpty && alerts.last?.contains("not a regular file") == true, "folder refused: \(alerts)")
+    let fifo = dir.appendingPathComponent("pipe")
+    precondition(mkfifo(fifo.path, 0o600) == 0)
+    area.open(fifo)
+    precondition(area.docs.isEmpty && alerts.last?.contains("not a regular file") == true, "pipe refused without hanging")
+    Doc.maxFile = 1 << 20
+    area.open(file("big.txt", String(repeating: "x", count: 3 << 20)))
+    precondition(area.docs.isEmpty && alerts.last?.contains("lide opens files up to") == true, "over the cap refused")
+    Doc.maxFile = saveMax
+    // MED-2: a file that grows past the cap while loading stops at the cap, read-only
+    let grown = file("grown.txt", String(repeating: "line of text\n", count: 250_000))
+    func streamed(_ u: URL, closeFirst: Bool) -> Doc {
+        let fd = Darwin.open(u.path, O_RDONLY)
+        let fh = FileHandle(fileDescriptor: fd, closeOnDealloc: false)
+        let head = (try? fh.read(upToCount: Doc.firstChunk)) ?? Data()
+        let end = Doc.cutEnd(head)
+        let d = Doc(url: u, text: Doc.decode(Data(head.prefix(end))).text as String)
+        if closeFirst { Darwin.close(fd) }
+        d.stream(fh, carry: Data(head.suffix(from: head.startIndex + end)), readSoFar: head.count) { if !closeFirst { Darwin.close(fd) } }
+        spin(20) { d.loaded }
+        precondition(d.loaded, "stream finished")
+        return d
+    }
+    Doc.maxFile = 1 << 20
+    let capped = streamed(grown, closeFirst: false)
+    Doc.maxFile = saveMax
+    precondition(capped.readOnlyReason?.contains("larger than") == true && !capped.textView.isEditable && capped.ns.length <= (1 << 20), "stops at the cap: \(capped.ns.length) \(capped.readOnlyReason ?? "")")
+    // MED-3: a read error ends the load read-only, never as an editable partial file
+    let broken = streamed(grown, closeFirst: true)
+    precondition(broken.readOnlyReason?.contains("read error") == true && !broken.textView.isEditable, "read error -> read-only")
+
+    // save: through a symlink, keeping permission bits
+    let real = file("real.txt", "hello\n", mode: 0o600)
+    let link = dir.appendingPathComponent("link.txt")
+    try? FileManager.default.createSymbolicLink(at: link, withDestinationURL: real)
+    area.open(link)
+    let d = area.current!
+    precondition(area.docs.count == 1 && d.ns as String == "hello\n" && d.onDisk != nil, "opened through the link")
+    d.textView.insertText("A", replacementRange: NSRange(location: 0, length: 0))
+    area.saveCurrent()
+    var st = stat()
+    precondition(lstat(link.path, &st) == 0 && st.st_mode & S_IFMT == S_IFLNK, "the symlink is still a symlink")
+    precondition(read(real) == "Ahello\n" && stat(real.path, &st) == 0 && st.st_mode & 0o777 == 0o600, "saved through the link, mode 0600 kept")
+    precondition(!d.dirty, "clean after save")
+    // save: a file that changed on disk is never overwritten silently
+    try? "other\n".write(to: real, atomically: true, encoding: .utf8)
+    var tv = timeval(tv_sec: Int(Date().timeIntervalSince1970) + 30, tv_usec: 0)
+    var tvs = [tv, tv]
+    utimes(real.path, &tvs)
+    tv.tv_sec += 1
+    d.textView.insertText("B", replacementRange: NSRange(location: 0, length: 0))
+    alerts = []
+    area.saveCurrent()
+    precondition(read(real) == "other\n" && d.dirty && alerts.last?.contains("changed on disk") == true, "refused, asked (alertSink path): \(alerts)")
+    DiskWrite.confirmHook = { _ in false }
+    area.saveCurrent()
+    precondition(read(real) == "other\n" && d.dirty, "Cancel keeps the other file")
+    DiskWrite.confirmHook = { _ in true }
+    area.saveCurrent()
+    precondition(read(real).hasPrefix("BA") && !d.dirty, "Overwrite writes")
+    DiskWrite.confirmHook = nil
+    // a plain 0755 file keeps its bits too, and an unchanged disk saves without asking
+    let script = file("run.sh", "echo\n", mode: 0o755)
+    area.open(script)
+    area.current!.textView.insertText("#", replacementRange: NSRange(location: 0, length: 0))
+    alerts = []
+    area.saveCurrent()
+    precondition(alerts.isEmpty && read(script) == "#echo\n" && stat(script.path, &st) == 0 && st.st_mode & 0o777 == 0o755, "0755 kept, no question: \(alerts)")
 }
