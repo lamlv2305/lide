@@ -79,10 +79,19 @@ enum Highlighter {
         Rule(#"^```[\s\S]*?^```"#, Theme.string, lines: true),
     ]
 
+    static let yaml: [Rule] = [
+        num,
+        Rule(#"^[ \t]*(?:-[ \t]+)?([^\s#:'"\-][^:#\n]*?)[ \t]*:(?=[ \t]|$)"#, Theme.variable, lines: true), // keys
+        Rule(#"\b(?:true|false|True|False|null|Null|~)\b"#, Theme.constant),
+        Rule(#"[&*][\w-]+|^(?:---|\.\.\.)$"#, Theme.keyword, lines: true), // anchors, aliases, document markers
+        Rule(#"((?<!\S)#[^\n]*)|("(?:\\.|[^"\\\n])*"|'(?:''|[^'\n])*')"#, Theme.comment, Theme.string),
+    ]
+
     static func spans(_ s: String, _ lang: Lang) -> [(NSRange, NSColor)] {
         let rules: [Rule] = switch lang {
         case .go: go
         case .md: md
+        case .yaml: yaml
         default: js
         }
         let full = NSRange(location: 0, length: (s as NSString).length)
@@ -144,11 +153,41 @@ func selfTest() {
     let last = { (word: String) in spans.last { ns.substring(with: $0.0).contains(word) }?.1 }
     precondition(last("http") == Theme.string, "// inside a string must stay a string")
     precondition(last("note") == Theme.comment)
+    let y = "name: \"a # b\" # note\n- port: 80\n"
+    let ys = Highlighter.spans(y, .yaml), yn = y as NSString
+    let ylast = { (word: String) in ys.last { yn.substring(with: $0.0) == word }?.1 }
+    precondition(Lang(URL(fileURLWithPath: "a.yml")) == .yaml, "yml is yaml")
+    precondition(ylast("name") == Theme.variable && ylast("port") == Theme.variable, "yaml keys: \(ys)")
+    precondition(ylast("\"a # b\"") == Theme.string && ylast("# note") == Theme.comment, "yaml # in string: \(ys)")
     let porcelain = Data("M  a.go\u{0}?? docs/new.md\u{0}R  src/new.go\u{0}src/old.go\u{0} D gone.go\u{0}UU src/c.go\u{0}A  added.go\u{0}!! node_modules/\u{0}!! .env\u{0}".utf8)
     let (st, ign) = GitStatus.parse(porcelain)
     precondition(ign == ["node_modules", ".env"], "ignored: \(ign)")
     precondition(st == ["a.go": .modified, "docs/new.md": .untracked, "src/new.go": .renamed, "gone.go": .deleted, "src/c.go": .conflict, "added.go": .added], "porcelain: \(st)")
     precondition(GitStatus.folders(st) == ["docs": .untracked, "src": .conflict], "folders: \(GitStatus.folders(st))")
+    // column block indent
+    let bt = NSTextView()
+    let ind = String(repeating: " ", count: Prefs.tabSize) // one indent step
+    bt.string = "a => 1\nbb => 2\nc\n"
+    let col = { (a: Int, b: Int, c: Int) in [NSRange(location: a, length: 2), NSRange(location: b, length: 2), NSRange(location: c, length: 0)].map { NSValue(range: $0) } }
+    bt.selectedRanges = col(2, 10, 15)
+    precondition(indentBlock(bt, out: false) && bt.string == "a \(ind)=> 1\nbb \(ind)=> 2\nc\n", "block indent: \(bt.string)")
+    precondition(bt.selectedRanges.map(\.rangeValue) == [NSRange(location: 2 + ind.count, length: 2), NSRange(location: 10 + 2 * ind.count, length: 2)], "block keeps selection")
+    _ = indentBlock(bt, out: true)
+    precondition(bt.string == "a => 1\nbb => 2\nc\n", "block outdent: \(bt.string)")
+    bt.selectedRanges = [NSValue(range: NSRange(location: 0, length: 3))]
+    precondition(!indentBlock(bt, out: false), "one-line selection: normal Tab")
+    // whole-line indent
+    bt.string = "a\n\n  b\nc\n"
+    bt.setSelectedRange(NSRange(location: 0, length: 6)) // "a" through "  b", empty line between
+    precondition(indentBlock(bt, out: false) && bt.string == "\(ind)a\n\n\(ind)  b\nc\n", "line indent: \(bt.string)")
+    precondition(bt.selectedRange() == NSRange(location: 0, length: 6 + 2 * ind.count), "line indent keeps lines selected: \(bt.selectedRange())")
+    _ = indentBlock(bt, out: true)
+    precondition(bt.string == "a\n\n  b\nc\n" && bt.selectedRange() == NSRange(location: 0, length: 6), "line outdent: \(bt.string) \(bt.selectedRange())")
+    bt.string = "x\n\tfoo\n"
+    bt.setSelectedRange(NSRange(location: 4, length: 0)) // caret inside "\tfoo"
+    precondition(indentBlock(bt, out: true) && bt.string == "x\nfoo\n" && bt.selectedRange().location == 3, "caret outdent: \(bt.string)")
+    bt.setSelectedRange(NSRange(location: 3, length: 0))
+    precondition(!indentBlock(bt, out: false), "caret: normal Tab")
     // change bars
     let base = [1, 2, 3, 4, 5]
     precondition(lineDiff(base, [1, 2, 3, 4, 5]) == LineMarks())

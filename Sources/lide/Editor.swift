@@ -1,7 +1,7 @@
 import AppKit
 
 enum Lang {
-    case go, js, jsx, ts, tsx, md
+    case go, js, jsx, ts, tsx, md, yaml
 
     init?(_ url: URL) {
         switch url.pathExtension.lowercased() {
@@ -11,6 +11,7 @@ enum Lang {
         case "ts", "mts", "cts": self = .ts
         case "tsx": self = .tsx
         case "md", "markdown": self = .md
+        case "yaml", "yml": self = .yaml
         default: return nil
         }
     }
@@ -23,6 +24,7 @@ enum Lang {
         case .ts: "typescript"
         case .tsx: "typescriptreact"
         case .md: "markdown"
+        case .yaml: "yaml"
         }
     }
 
@@ -30,6 +32,7 @@ enum Lang {
         switch self {
         case .go: ("gopls", [])
         case .md: nil
+        case .yaml: ("yaml-language-server", ["--stdio"])
         default: ("typescript-language-server", ["--stdio"])
         }
     }
@@ -38,6 +41,22 @@ enum Lang {
 /// Editor font, saved across launches. Defaults match VS Code on macOS: Menlo 12, line height 1.5x, tab 4.
 enum Prefs {
     static let defaultFont = NSFont(name: "Menlo", size: 12) ?? .monospacedSystemFont(ofSize: 12, weight: .regular)
+
+    static var wordWrap: Bool {
+        get { UserDefaults.standard.bool(forKey: "wordWrap") }
+        set { UserDefaults.standard.set(newValue, forKey: "wordWrap") }
+    }
+
+    static var tabSize: Int {
+        get { let v = UserDefaults.standard.integer(forKey: "tabSize"); return v > 0 ? v : 4 }
+        set { UserDefaults.standard.set(newValue, forKey: "tabSize") }
+    }
+
+    /// Line height as a multiple of the font size.
+    static var lineHeight: Double {
+        get { let v = UserDefaults.standard.double(forKey: "lineHeight"); return v > 0 ? v : 1.5 }
+        set { UserDefaults.standard.set(newValue, forKey: "lineHeight") }
+    }
 
     static var font: NSFont {
         get {
@@ -203,17 +222,21 @@ final class Doc: NSObject, NSTextStorageDelegate {
         NotificationCenter.default.addObserver(self, selector: #selector(scrolled), name: NSView.boundsDidChangeNotification, object: scroll.contentView)
 
         tv.string = text
-        widestLine = Doc.widestLine(text as NSString, in: NSRange(location: 0, length: (text as NSString).length))
-        applyFont()
+        applyFont() // also measures the widest line
         tv.textStorage!.delegate = self
     }
 
     func applyFont() {
-        let font = Prefs.font
-        let lineHeight = (font.pointSize * 1.5).rounded()
+        let font = Prefs.font, tab = Prefs.tabSize
+        if tab != widestTab {
+            let ns = textView.string as NSString
+            widestTab = tab
+            widestLine = Doc.widestLine(ns, in: NSRange(location: 0, length: ns.length), tab: tab)
+        }
+        let lineHeight = (font.pointSize * Prefs.lineHeight).rounded()
         let para = NSMutableParagraphStyle()
         para.tabStops = []
-        para.defaultTabInterval = 4 * ("m" as NSString).size(withAttributes: [.font: font]).width
+        para.defaultTabInterval = CGFloat(tab) * ("m" as NSString).size(withAttributes: [.font: font]).width
         para.minimumLineHeight = lineHeight
         para.maximumLineHeight = lineHeight
         // center glyphs in the taller line, like VS Code
@@ -226,8 +249,8 @@ final class Doc: NSObject, NSTextStorageDelegate {
         if let gutter { gutter.updateThickness(); gutter.needsDisplay = true } else { fitWidth() }
     }
 
-    /// Widest line in columns: tab counts 4, non-ASCII 2 (wide enough for CJK).
-    static func widestLine(_ s: NSString, in range: NSRange) -> Int {
+    /// Widest line in columns: a tab counts `tab` columns, non-ASCII 2 (wide enough for CJK).
+    static func widestLine(_ s: NSString, in range: NSRange, tab: Int) -> Int {
         var widest = 0, cur = 0
         let n = range.length
         var buf = [unichar](repeating: 0, count: min(n, 65536))
@@ -238,7 +261,7 @@ final class Doc: NSObject, NSTextStorageDelegate {
             for i in 0..<len {
                 switch buf[i] {
                 case 10: widest = max(widest, cur); cur = 0
-                case 9: cur += 4
+                case 9: cur += tab
                 case 0..<0x80: cur += 1
                 default: cur += 2
                 }
@@ -249,6 +272,7 @@ final class Doc: NSObject, NSTextStorageDelegate {
     }
 
     var widestLine = 0
+    private var widestTab = 0 // tab size widestLine was measured with
 
     @objc private func scrolled() { onScroll(); gutter?.needsDisplay = true }
 
@@ -256,8 +280,11 @@ final class Doc: NSObject, NSTextStorageDelegate {
         let font = Prefs.font
         let cw = ("m" as NSString).size(withAttributes: [.font: font]).width
         let clip = scroll.contentView
+        let wrap = Prefs.wordWrap
+        if scroll.hasHorizontalScroller == wrap { scroll.hasHorizontalScroller = !wrap }
         // the gutter floats over the clip view and shows up as a left inset
-        let w = max(CGFloat(widestLine + 2) * cw + 2 * textView.textContainerInset.width, scroll.contentSize.width - clip.contentInsets.left)
+        let fill = scroll.contentSize.width - clip.contentInsets.left
+        let w = wrap ? fill : max(CGFloat(widestLine + 2) * cw + 2 * textView.textContainerInset.width, fill)
         if abs(textView.frame.width - w) > 0.5 { textView.frame.size.width = w }
         let fixed = clip.constrainBoundsRect(clip.bounds).origin
         if fixed != clip.bounds.origin { clip.setBoundsOrigin(fixed) }
@@ -268,7 +295,7 @@ final class Doc: NSObject, NSTextStorageDelegate {
         guard mask.contains(.editedCharacters) else { return }
         updateStarts(ts.string as NSString, range, delta)
         // grow the view if the edited lines got wider (never shrinks; ponytail: fine for an editor session)
-        let w = Doc.widestLine(ts.string as NSString, in: (ts.string as NSString).lineRange(for: range))
+        let w = Doc.widestLine(ts.string as NSString, in: (ts.string as NSString).lineRange(for: range), tab: widestTab)
         if w > widestLine { widestLine = w; DispatchQueue.main.async { self.fitWidth() } }
         let start = range.location, oldEnd = NSMaxRange(range) - delta
         tokens = tokens.compactMap { r, t in
@@ -277,6 +304,63 @@ final class Doc: NSObject, NSTextStorageDelegate {
             return nil
         }
     }
+}
+
+/// Tab / Shift-Tab: shift a column selection (Option-drag) or every selected line. False: let Tab insert as usual.
+func indentBlock(_ tv: NSTextView, out: Bool) -> Bool {
+    var ranges = tv.selectedRanges.map(\.rangeValue)
+    let s = tv.string as NSString
+    let width = Prefs.tabSize
+    let unit = s.hasPrefix("\t") || s.range(of: "\n\t").location != NSNotFound ? "\t" : String(repeating: " ", count: width)
+    let column = ranges.count > 1
+    var edits: [NSRange] = []
+    if column {
+        if ranges.contains(where: { $0.length > 0 }) { ranges.removeAll { $0.length == 0 } } // lines too short to reach the column
+        edits = ranges.map { r in // outdent: whitespace just left of the block
+            guard out else { return NSRange(location: r.location, length: 0) }
+            var n = 0
+            if r.location > 0 && s.character(at: r.location - 1) == 9 { n = 1 }
+            else { while n < width && r.location - n > 0 && s.character(at: r.location - n - 1) == 32 { n += 1 } }
+            return NSRange(location: r.location - n, length: n)
+        }
+    } else {
+        let sel = ranges[0]
+        guard out || s.substring(with: sel).contains("\n") else { return false }
+        let lines = s.lineRange(for: sel)
+        var loc = lines.location
+        repeat { // outdent: leading whitespace; indent: skip empty lines
+            let line = s.lineRange(for: NSRange(location: loc, length: 0))
+            if out {
+                var n = 0
+                if loc < s.length && s.character(at: loc) == 9 { n = 1 }
+                else { while n < width && loc + n < s.length && s.character(at: loc + n) == 32 { n += 1 } }
+                edits.append(NSRange(location: loc, length: n))
+            } else if loc < s.length && ![10, 13].contains(s.character(at: loc)) {
+                edits.append(NSRange(location: loc, length: 0))
+            }
+            loc = NSMaxRange(line)
+        } while loc < NSMaxRange(lines)
+    }
+    let texts = edits.map { _ in out ? "" : unit }
+    guard edits.contains(where: { $0.length > 0 }) || !out, !edits.isEmpty,
+          tv.shouldChangeText(inRanges: edits.map { NSValue(range: $0) }, replacementStrings: texts) else { return true }
+    let ts = tv.textStorage!
+    ts.beginEditing()
+    for (r, t) in zip(edits, texts).reversed() { ts.replaceCharacters(in: r, with: t) }
+    ts.endEditing()
+    tv.didChangeText()
+    if column {
+        var shift = 0
+        tv.selectedRanges = zip(ranges, zip(edits, texts)).map { r, e in
+            shift += (e.1 as NSString).length - e.0.length
+            return NSValue(range: NSRange(location: r.location + shift, length: r.length))
+        }
+    } else { // move both ends by the edits before them
+        let map = { (p: Int) in p + zip(edits, texts).filter { $0.0.location < p }.reduce(0) { $0 + ($1.1 as NSString).length - (min(NSMaxRange($1.0), p) - $1.0.location) } }
+        let a = map(ranges[0].location), b = map(NSMaxRange(ranges[0]))
+        tv.setSelectedRange(NSRange(location: a, length: b - a))
+    }
+    return true
 }
 
 final class EditorArea: NSObject, NSTextViewDelegate {
@@ -294,6 +378,7 @@ final class EditorArea: NSObject, NSTextViewDelegate {
         tabBar.spacing = 1
         tabBar.alignment = .centerY
         tabBar.edgeInsets = NSEdgeInsets(top: 0, left: 4, bottom: 0, right: 4)
+        host.clipsToBounds = true // the gutter's edge line draws past the scroll view, into the tab bar
         for v in [tabBar, host] { v.translatesAutoresizingMaskIntoConstraints = false; view.addSubview(v) }
         NSLayoutConstraint.activate([
             tabBar.topAnchor.constraint(equalTo: view.topAnchor),
@@ -459,8 +544,11 @@ final class EditorArea: NSObject, NSTextViewDelegate {
 
     func undoManager(for view: NSTextView) -> UndoManager? { doc(view)?.undo }
 
-    // Enter keeps the indent of the current line.
+    // Enter keeps the indent of the current line. Tab / Shift-Tab shift a column selection or whole lines.
     func textView(_ tv: NSTextView, doCommandBy sel: Selector) -> Bool {
+        if sel == #selector(NSResponder.insertTab(_:)) || sel == #selector(NSResponder.insertBacktab(_:)) {
+            return indentBlock(tv, out: sel == #selector(NSResponder.insertBacktab(_:)))
+        }
         guard sel == #selector(NSResponder.insertNewline(_:)) else { return false }
         let s = tv.string as NSString
         let r = tv.selectedRange()

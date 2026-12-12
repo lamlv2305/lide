@@ -42,6 +42,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     let editor = EditorArea()
     let git = GitStatus()
     let search = SearchPanel()
+    let settings = SettingsWindow()
 
     func applicationDidFinishLaunching(_ n: Notification) {
         trace("didFinishLaunching")
@@ -73,6 +74,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
         editor.gitState = { [weak self] url in self?.git.state(url, isDir: false) }
         editor.onSaved = { [weak self] in self?.git.refresh() }
+        settings.onChange = { [weak self] in self?.editor.applyFont(); self?.tree.refresh() }
+        settings.onFound = { [weak self] in self?.editor.docs.filter { $0.lsp == nil }.forEach(LSPHub.shared.attach) } // servers installed since
         git.onChange = { [weak self] in self?.tree.refresh(); self?.editor.updateTabs(); self?.editor.reloadBases() }
         trace("window built")
         window.makeKeyAndOrderFront(nil)
@@ -216,7 +219,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         checkEdge("after gutter shrank")
         let lm = d.textView.layoutManager!
         let lineRect = lm.lineFragmentRect(forGlyphAt: 0, effectiveRange: nil)
-        check(lineRect.height == (Prefs.font.pointSize * 1.5).rounded(), "line height 1.5x, got \(lineRect.height)")
+        check(lineRect.height == (Prefs.font.pointSize * Prefs.lineHeight).rounded(), "line height \(Prefs.lineHeight)x, got \(lineRect.height)")
         // scroll to the end: regex colors and LSP tokens must follow the viewport
         let ns = { d.textView.string as NSString }
         d.textView.scrollRangeToVisible(NSRange(location: ns().length, length: 0))
@@ -271,6 +274,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
     }
 
+    @objc func showSettings(_ sender: Any?) { settings.show() }
     @objc func goToFile(_ sender: Any?) { search.show(.files, over: window) }
     @objc func findInFiles(_ sender: Any?) { search.show(.text, over: window) }
 
@@ -278,6 +282,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         guard let t = (sender.representedObject as? String).flatMap(IconTheme.init) else { return }
         Icons.theme = t
         tree.refresh()
+        settings.refresh()
     }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
@@ -314,6 +319,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private func setFont(_ f: NSFont) {
         Prefs.font = f
         editor.applyFont()
+        settings.refresh()
     }
     @objc func prevTab(_ sender: Any?) { editor.cycle(-1) }
 
@@ -341,6 +347,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
         let find = #selector(NSResponder.performTextFinderAction(_:))
         sub("lide", [
+            item("Settings…", #selector(showSettings(_:)), ","),
+            .separator(),
             item("Hide lide", #selector(NSApplication.hide(_:)), "h"),
             .separator(),
             item("Quit lide", #selector(NSApplication.terminate(_:)), "q"),
