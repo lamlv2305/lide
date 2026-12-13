@@ -153,6 +153,13 @@ func languageName(_ l: Lang) -> String {
     }
 }
 
+/// "42" or "42:7" or "42,7" -> (line, column), both 1-based; nil when there is no line number.
+func parseLineCol(_ q: String) -> (Int, Int)? {
+    let parts = q.split(whereSeparator: { $0 == ":" || $0 == "," }).map { Int($0.trimmingCharacters(in: .whitespaces)) }
+    guard let l = parts.first ?? nil, l > 0 else { return nil }
+    return (l, parts.count > 1 ? max(parts[1] ?? 1, 1) : 1)
+}
+
 /// Menu item that runs a closure.
 final class ActionItem: NSMenuItem {
     private let run: () -> Void
@@ -294,7 +301,144 @@ extension EditorArea {
             info("No language server for \(d.lang.map(languageName) ?? "plain text")")
         }
         m.addItem(.separator())
+        let pick = NSMenu()
+        let auto = Lang(d.url)
+        let a = ActionItem("Auto Detect (\(auto.map(languageName) ?? "Plain Text"))") { [weak self, weak d] in if let d { self?.setLanguage(d, auto) } }
+        pick.addItem(a)
+        pick.addItem(.separator())
+        for l in [Lang?.none] + Lang.allCases.map(Optional.some) {
+            let i = ActionItem(l.map(languageName) ?? "Plain Text") { [weak self, weak d] in if let d { self?.setLanguage(d, l) } }
+            i.state = d.lang == l ? .on : .off
+            pick.addItem(i)
+        }
+        let langItem = NSMenuItem(title: "Change Language", action: nil, keyEquivalent: "")
+        langItem.submenu = pick
+        m.addItem(langItem)
         m.addItem(ActionItem("Language Servers…") { [weak self] in self?.onShowServers() })
+        return m
+    }
+
+    /// Caret to a line and a column as the status bar counts it (a tab is its width); both 1-based and clamped.
+    func goTo(line: Int, column: Int) {
+        guard let d = current else { return }
+        whenLoaded(d) { [weak d] in
+            guard let d else { return }
+            let starts = d.starts, ns = d.ns, i = min(max(line - 1, 0), starts.count - 1)
+            let end = i + 1 < starts.count ? starts[i + 1] : ns.length
+            var at = starts[i], col = 0
+            while at < end, col < column - 1, ns.character(at: at) != 10, ns.character(at: at) != 13 {
+                col = ns.character(at: at) == 9 ? col + Prefs.tabSize - col % Prefs.tabSize : col + 1
+                at += 1
+            }
+            let r = NSRange(location: at, length: 0)
+            d.textView.setSelectedRange(r)
+            d.textView.scrollRangeToVisible(r)
+            d.textView.window?.makeFirstResponder(d.textView)
+        }
+    }
+
+    /// Whole-file rewrites (line endings, indentation) need a doc we may edit as a whole; same rule as Replace.
+    private func rewrite(_ d: Doc, _ text: String, flag: @escaping (Doc) -> Void, undoFlag: @escaping (Doc) -> Void) {
+        let p = d.position(d.textView.selectedRange().location)
+        // registered before the text edit so undo runs it after the text is back (applyFont looks at the text)
+        func undoable(_ set: @escaping (Doc) -> Void, _ back: @escaping (Doc) -> Void) {
+            d.undo.registerUndo(withTarget: d) { [weak self] d in set(d); d.applyFont(); self?.emitStatus(); undoable(back, set) }
+        }
+        undoable(undoFlag, flag)
+        d.textView.insertText(text, replacementRange: NSRange(location: 0, length: d.ns.length)) // one edit, one undo step
+        flag(d)
+        let starts = d.starts, line = min(p["line"] ?? 0, starts.count - 1)
+        let end = line + 1 < starts.count ? starts[line + 1] : d.ns.length
+        let at = min(starts[line] + (p["character"] ?? 0), end) // same line, column clamped
+        d.textView.setSelectedRange(NSRange(location: at, length: 0))
+        d.textView.scrollRangeToVisible(NSRange(location: at, length: 0))
+        d.applyFont()
+        emitStatus()
+    }
+
+    /// Convert every line break to LF or CRLF; later typing and pasting follow.
+    func setLineEndings(_ d: Doc, crlf: Bool) {
+        guard d.loaded, !d.large, d.readOnlyReason == nil, d.crlf != crlf || (d.ns as String).contains(crlf ? "\n" : "\r\n") else { return }
+        let lf = (d.ns as String).replacingOccurrences(of: "\r\n", with: "\n")
+        let was = d.crlf
+        d.crlf = crlf // insertText turns the \n into the new ending
+        rewrite(d, lf, flag: { $0.crlf = crlf }, undoFlag: { $0.crlf = was })
+    }
+
+    /// Leading whitespace of every line as tabs (plus spaces past the last tab stop) or as spaces, by tab size columns.
+    func convertIndentation(_ d: Doc, toTabs: Bool) {
+        guard d.loaded, !d.large, d.readOnlyReason == nil else { return }
+        let ns = d.ns, tab = Prefs.tabSize
+        var out = "", i = 0
+        while i < ns.length {
+            let r = ns.lineRange(for: NSRange(location: i, length: 0))
+            var j = r.location
+            while j < NSMaxRange(r), ns.character(at: j) == 32 || ns.character(at: j) == 9 { j += 1 }
+            let cols = Indent.column(ns, from: r.location, to: j, tab: tab)
+            out += toTabs ? String(repeating: "\t", count: cols / tab) + String(repeating: " ", count: cols % tab) : String(repeating: " ", count: cols)
+            out += ns.substring(with: NSRange(location: j, length: NSMaxRange(r) - j))
+            i = NSMaxRange(r)
+        }
+        let was = d.indentOverride, now = (tabs: toTabs, step: d.indentStep)
+        let changed = out != ns as String
+        if changed { rewrite(d, out, flag: { $0.indentOverride = now }, undoFlag: { $0.indentOverride = was }) }
+        else { setIndent(d, tabs: toTabs, step: d.indentStep) }
+    }
+
+    /// This file only: indent with tabs or with step spaces. nil: back to detection and settings.
+    func setIndent(_ d: Doc, tabs: Bool?, step: Int = 4) {
+        d.indentOverride = tabs.map { ($0, step) }
+        d.applyFont()
+        emitStatus()
+    }
+
+    /// Change how this file is colored and which server it gets. nil: plain text.
+    func setLanguage(_ d: Doc, _ l: Lang?) {
+        guard d.lang != l else { return }
+        LSPHub.shared.closed(d)
+        d.lsp = nil
+        diagnostics(d.url, [])
+        d.tokens = []
+        d.lang = l
+        d.syntax.reset()
+        if let lm = d.textView.layoutManager { lm.removeTemporaryAttribute(.foregroundColor, forCharacterRange: NSRange(location: 0, length: d.ns.length)) }
+        d.painted = NSRange(location: 0, length: 0)
+        d.applyFont() // the language's default indent
+        if d.hasGrammar { d.startSyntax { [weak self, weak d] in if let self, let d { self.paint(d) } } } else { paint(d) }
+        if d.loaded && !d.large && d.readOnlyReason == nil && !Bench.active { LSPHub.shared.attach(d) }
+        emitStatus()
+    }
+
+    func indentMenu() -> NSMenu {
+        let m = NSMenu()
+        m.autoenablesItems = false
+        guard let d = current else { return m }
+        let editable = d.loaded && !d.large && d.readOnlyReason == nil
+        func add(_ t: String, on: Bool = false, enabled: Bool = true, _ f: @escaping () -> Void) {
+            let i = ActionItem(t, f); i.state = on ? .on : .off; i.isEnabled = enabled; m.addItem(i)
+        }
+        add("Indent Using Tabs", on: d.usesTabs) { [weak self] in self?.setIndent(d, tabs: true, step: d.indentStep) }
+        for n in [2, 4, 8] { add("Indent Using \(n) Spaces", on: !d.usesTabs && d.indentStep == n) { [weak self] in self?.setIndent(d, tabs: false, step: n) } }
+        add("Detect Indentation from Content", on: d.indentOverride == nil) { [weak self] in self?.setIndent(d, tabs: nil) }
+        m.addItem(.separator())
+        for n in [2, 4, 8] { add("Tab Display Size: \(n)", on: Prefs.tabSize == n) { [weak self] in Prefs.tabSize = n; self?.applyFont() } }
+        m.addItem(.separator())
+        add("Convert Indentation to Tabs", enabled: editable) { [weak self] in self?.convertIndentation(d, toTabs: true) }
+        add("Convert Indentation to Spaces", enabled: editable) { [weak self] in self?.convertIndentation(d, toTabs: false) }
+        return m
+    }
+
+    func eolMenu() -> NSMenu {
+        let m = NSMenu()
+        m.autoenablesItems = false
+        guard let d = current else { return m }
+        let editable = d.loaded && !d.large && d.readOnlyReason == nil
+        for (t, crlf) in [("LF (macOS, Linux)", false), ("CRLF (Windows)", true)] {
+            let i = ActionItem(t) { [weak self] in self?.setLineEndings(d, crlf: crlf) }
+            i.state = d.crlf == crlf ? .on : .off
+            i.isEnabled = editable
+            m.addItem(i)
+        }
         return m
     }
 
@@ -1061,6 +1205,7 @@ func editorUISelfTest() {
     replaceSelfTest()
     indentBlockSelfTest()
     statusBarSelfTest()
+    statusActionsSelfTest()
     scrollSelfTest()
     trustStatusSelfTest()
     print("editor ui selftest ok")
@@ -1615,7 +1760,7 @@ func statusBarSelfTest() {
     precondition(bar.visibleTexts() == ["Ln 10, Col 3", "Go", "gopls"], "tiny bar keeps the essentials: \(bar.visibleTexts())")
     // the language/LSP menu without a server: says why, always offers the settings page
     _ = open("c.md", Data("# hi\n".utf8))
-    precondition(area.lspMenu().items.map(\.title) == ["No language server for Markdown", "", "Language Servers…"], "md menu: \(area.lspMenu().items.map(\.title))")
+    precondition(area.lspMenu().items.map(\.title) == ["No language server for Markdown", "", "Change Language", "Language Servers…"], "md menu: \(area.lspMenu().items.map(\.title))")
     area.show(g)
     let gm = area.lspMenu().items.map(\.title)
     precondition(gm.first == "gopls: not started, this folder is not trusted" && gm.last == "Language Servers…", "untrusted go menu: \(gm)")
@@ -1624,4 +1769,74 @@ func statusBarSelfTest() {
     (area.lspMenu().items.last as? ActionItem).map { _ = $0.target?.perform($0.action, with: $0) }
     precondition(shown, "Language Servers… opens settings")
     print("status bar selftest ok")
+}
+
+/// What the status bar items do: go to line, line endings, indentation, language. Each rewrite is one undo step.
+func statusActionsSelfTest() {
+    let wasActive = Bench.active, wasTab = UserDefaults.standard.object(forKey: "tabSize")
+    Bench.active = true
+    let dir = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("lide-actions-\(getpid())")
+    try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer {
+        Bench.active = wasActive
+        if let wasTab { UserDefaults.standard.set(wasTab, forKey: "tabSize") } else { UserDefaults.standard.removeObject(forKey: "tabSize") }
+        try? FileManager.default.removeItem(at: dir)
+    }
+    Prefs.tabSize = 4
+    func spin(_ secs: Double, until ok: () -> Bool) {
+        let end = Date(timeIntervalSinceNow: secs)
+        while !ok() && Date() < end { RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.01)) }
+    }
+    let area = EditorArea()
+    let win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 600), styleMask: [.titled], backing: .buffered, defer: false)
+    win.contentView = area.view
+    let src = "package x\n\nfunc a() {\n\tx := 1\n\t_ = x\n}\n"
+    let u = dir.appendingPathComponent("a.go")
+    try? src.write(to: u, atomically: true, encoding: .utf8)
+    area.open(u)
+    let d = area.current!
+    spin(10) { d.syntax.ts != nil }
+
+    precondition(parseLineCol("42:7")! == (42, 7) && parseLineCol(" 3 ")! == (3, 1) && parseLineCol("x") == nil && parseLineCol("0") == nil, "line:col parsing")
+    area.goTo(line: 4, column: 5) // just past the tab
+    precondition(area.statusInfo().position == "Ln 4, Col 5" && d.ns.character(at: d.textView.selectedRange().location) == 120, "go to line 4 col 5: \(area.statusInfo().position)")
+    area.goTo(line: 99, column: 99)
+    precondition(area.statusInfo().line == 7, "past the end clamps to the last line: \(area.statusInfo().position)")
+
+    // line endings: one edit, status follows, undo puts LF back
+    spin(0.05) { false }
+    area.setLineEndings(d, crlf: true)
+    precondition(d.crlf && d.ns as String == src.replacingOccurrences(of: "\n", with: "\r\n") && area.statusInfo().eol == "CRLF", "to CRLF: \((d.ns as String).debugDescription)")
+    spin(0.05) { false }
+    d.undo.undo()
+    precondition(!d.crlf && d.ns as String == src, "undo CRLF: \((d.ns as String).debugDescription)")
+    precondition(area.eolMenu().items.map(\.state) == [.on, .off], "eol menu checks LF")
+
+    // indentation: convert tabs to spaces, the override survives a settings change, undo restores both
+    area.convertIndentation(d, toTabs: false)
+    precondition(d.ns as String == src.replacingOccurrences(of: "\t", with: "    ") && !d.usesTabs && area.statusInfo().indent == "Spaces: 4", "to spaces: \((d.ns as String).debugDescription) \(area.statusInfo().indent)")
+    area.applyFont() // settings changed: detection must not win over the user's pick
+    precondition(!d.usesTabs, "override kept after applyFont")
+    spin(0.05) { false }
+    d.undo.undo()
+    precondition(d.ns as String == src && d.indentOverride == nil && d.usesTabs, "undo indent convert: text \((d.ns as String) == src) override \(String(describing: d.indentOverride)) tabs \(d.usesTabs) \((d.ns as String).debugDescription)")
+    d.undo.redo()
+    precondition(d.ns as String == src.replacingOccurrences(of: "\t", with: "    ") && !d.usesTabs && d.indentOverride != nil, "redo indent convert")
+    spin(0.05) { false }
+    d.undo.undo()
+    precondition(d.ns as String == src && d.usesTabs, "undo again")
+    area.setIndent(d, tabs: false, step: 2)
+    precondition(area.statusInfo().indent == "Spaces: 2" && area.indentMenu().items.first { $0.state == .on }?.title == "Indent Using 2 Spaces", "pick 2 spaces")
+    area.setIndent(d, tabs: nil)
+    precondition(area.statusInfo().indent == "Tab Size: 4", "detect again")
+
+    // language: plain text drops the grammar, auto detect brings Go back
+    area.setLanguage(d, nil)
+    precondition(d.lang == nil && d.syntax.ts == nil && area.statusInfo().lang == "Plain Text", "plain text")
+    area.setLanguage(d, Lang(d.url))
+    spin(10) { d.syntax.ts != nil }
+    precondition(d.lang == .go && d.syntax.ts != nil && area.statusInfo().lang == "Go", "back to Go, parsed")
+    let sub = area.lspMenu().items.first { $0.title == "Change Language" }?.submenu
+    precondition(sub?.items.first?.title == "Auto Detect (Go)" && sub?.items.first { $0.state == .on }?.title == "Go", "language submenu")
+    print("status actions selftest ok")
 }

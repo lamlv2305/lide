@@ -19,7 +19,7 @@ enum Prefs {
 
 final class Doc: NSObject, NSTextStorageDelegate {
     let url: URL
-    let lang: Lang?
+    var lang: Lang? // from the extension; the status bar can change it (EditorArea.setLanguage)
     let scroll: NSScrollView
     let textView: NSTextView
     let undo = UndoManager() // one undo history per file, not per window
@@ -43,7 +43,8 @@ final class Doc: NSObject, NSTextStorageDelegate {
     var cancelled = false // closed while loading
     private(set) var loading = false // slices are appending: edit side effects off
     var hasBOM = false // the file began with a UTF-8 byte order mark: decoding drops it, save writes it back
-    var crlf = false // the first line break in the file is \r\n (status bar only; Enter still inserts \n)
+    var crlf = false // the first line break in the file is \r\n: typed and pasted text gets \r\n too
+    var indentOverride: (tabs: Bool, step: Int)? // picked in the status bar; beats detection and settings
     var readOnlyReason: String? // not valid UTF-8, read error, over the size cap: shown, never edited or saved
     var onDisk: DiskStamp? // size and mtime when the file was opened (or last saved): save asks if the disk moved on
     let syntax = SyntaxState()
@@ -202,8 +203,8 @@ final class Doc: NSObject, NSTextStorageDelegate {
         }
         let det = Prefs.detectIndentation ? Indent.detect(textView.string as NSString, tab: Prefs.tabSize) : nil
         let dflt = lang?.pack.indent // what the language says when the file shows no indentation
-        usesTabs = det?.tabs ?? dflt.map { $0 == 0 } ?? !Prefs.insertSpaces
-        indentStep = usesTabs ? Prefs.tabSize : det?.step ?? dflt ?? Prefs.tabSize
+        usesTabs = indentOverride?.tabs ?? det?.tabs ?? dflt.map { $0 == 0 } ?? !Prefs.insertSpaces
+        indentStep = usesTabs ? Prefs.tabSize : indentOverride?.step ?? det?.step ?? dflt ?? Prefs.tabSize
         let para = NSMutableParagraphStyle()
         para.tabStops = []
         para.defaultTabInterval = CGFloat(Prefs.tabSize) * charWidth

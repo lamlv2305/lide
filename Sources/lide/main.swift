@@ -89,7 +89,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         editor.onSaved = { [weak self] in self?.git.refresh() }
         editor.onStatus = { [weak self] in self?.rootView.status.info = $0 }
         rootView.status.onTrust = { [weak self] in self?.trustWorkspace() }
-        rootView.status.lspMenu = { [weak self] in self?.editor.lspMenu() }
+        rootView.status.onClick = { [weak self] c in
+            guard let self else { return nil }
+            switch c {
+            case .position: self.goToLine(nil); return nil
+            case .indent: return self.editor.indentMenu()
+            case .eol: return self.editor.eolMenu()
+            case .lsp: return self.editor.lspMenu()
+            }
+        }
         editor.onShowServers = { [weak self] in self?.settings.show(.servers) }
         NotificationCenter.default.addObserver(forName: LSPHub.trustDidChange, object: nil, queue: .main) { [weak self] _ in self?.editor.emitStatus(); self?.git.refresh() } // git may now be allowed to run
         setupEditorCommands()
@@ -334,6 +342,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     @objc func goToFile(_ sender: Any?) { showFilePalette() }
+
+    /// Ctrl-G or a click on Ln/Col: "42" or "42:7" (column counts a tab as its width, as the status bar does).
+    @objc func goToLine(_ sender: Any?) {
+        guard let d = editor.current else { return }
+        let total = d.starts.count
+        palettes.show(in: rootView, placeholder: "Go to line 1–\(total), or line:column", items: [], filter: { q, _ in
+            guard let (l, c) = parseLineCol(q) else { return [ListRow(title: "Type a line number between 1 and \(total)")] }
+            return [ListRow(title: c > 1 ? "Go to line \(min(l, total)), column \(c)" : "Go to line \(min(l, total))")]
+        }) { [weak self] _ in
+            guard let self, let (l, c) = parseLineCol(self.palettes.panel.query) else { return }
+            self.editor.goTo(line: l, column: c)
+        }
+    }
     @objc func commandPalette(_ sender: Any?) { showCommandPalette() }
 
     /// Cmd-P: files of the open folder, ranked off main by FileIndex as you type.
@@ -485,6 +506,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             item("Open Folder…", #selector(openFolder(_:)), "o", [.command, .option]),
             .separator(),
             item("Go to File…", #selector(goToFile(_:)), "p"),
+            item("Go to Line…", #selector(goToLine(_:)), "g", .control),
             item("Command Palette…", #selector(commandPalette(_:)), "p", [.command, .shift]),
             item("Find in Files…", #selector(findInFiles(_:)), "f", [.command, .shift]),
             .separator(),

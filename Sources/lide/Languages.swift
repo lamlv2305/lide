@@ -30,7 +30,7 @@ struct LanguagePack {
 }
 
 /// A thin name for a pack; the rest of the editor keeps asking it for lspId and server.
-enum Lang: Hashable {
+enum Lang: Hashable, CaseIterable {
     case go, rust, js, jsx, ts, tsx, md, json, yaml
 
     init?(_ url: URL) {
@@ -75,6 +75,9 @@ final class SyntaxState {
     var parsing = false
     var quick: TSDoc? // throwaway parse of the text up to the first screen, until the full parse lands
     var repaint: [NSRange] = [] // changed since the last paint, new coordinates
+    var gen = 0 // bumped when the language changes: a parse started before is thrown away
+
+    func reset() { ts = nil; quick = nil; repaint = []; parsing = false; gen += 1 }
 }
 
 extension Doc {
@@ -98,13 +101,13 @@ extension Doc {
         let t0 = Date()
         let snap = ns.copy() as! NSString
         trace("  syntax snapshot copy", since: t0)
-        let mark = edits
+        let mark = edits, gen = syntax.gen
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let t = TSDoc(tl, text: snap)
             DispatchQueue.main.async {
                 let t1 = Date()
                 defer { trace("  syntax hand-off on main", since: t1) }
-                guard let self, !self.cancelled else { return }
+                guard let self, !self.cancelled, gen == self.syntax.gen else { return }
                 self.syntax.parsing = false
                 if self.edits != mark { self.startSyntax(done: done); return }
                 self.syntax.ts = t
