@@ -22,6 +22,7 @@ final class EditorUIState {
     var findToken = 0
     var replacing = false // a Replace All is being built
     var stepToken = 0 // latest background Find Next in a window (large file or list not ready)
+    var emptyHit: (range: NSRange, edits: Int)? // zero-length match Replace selected (a caret looks like no selection)
     var findPainted = NSRange(location: 0, length: 0)
     var findWork: DispatchWorkItem?
     // hover
@@ -402,22 +403,28 @@ extension EditorArea {
     func replaceCurrent() {
         guard canReplace, let d = current, let re = FindEngine.regex(findBar.options) else { return }
         let sel = d.textView.selectedRange(), s = d.ns as String
-        var from = sel.location
-        if sel.length > 0, let m = re.firstMatch(in: s, options: [.anchored, .withTransparentBounds, .withoutAnchoringBounds], range: sel), m.range == sel {
+        var from = sel.location, replaced = false
+        let emptyPicked = sel.length == 0 && ui.emptyHit.map { $0.range == sel && $0.edits == d.edits } == true
+        ui.emptyHit = nil
+        if sel.length > 0 || emptyPicked, let m = re.firstMatch(in: s, options: [.anchored, .withTransparentBounds, .withoutAnchoringBounds], range: sel), m.range == sel {
             let rep = replacementText(re, m, s)
             d.textView.insertText(rep, replacementRange: sel)
             from = sel.location + (rep as NSString).length
+            replaced = true
         }
         let ns = d.ns, str = ns as String
         func first(_ r: NSRange) -> NSRange? {
             var hit: NSRange?
             re.enumerateMatches(in: str, options: [.withTransparentBounds, .withoutAnchoringBounds], range: r) { m, _, stop in
-                if let m, m.range.length > 0 { hit = m.range; stop.pointee = true }
+                guard let m else { return }
+                if replaced && m.range.length == 0 && m.range.location == from { return } // $ or \b right after what we inserted: move on
+                hit = m.range; stop.pointee = true
             }
             return hit
         }
         from = min(from, ns.length)
         guard let t = first(NSRange(location: from, length: ns.length - from)) ?? first(NSRange(location: 0, length: ns.length)) else { findBar.setCount(current: 0, total: 0); return }
+        if t.length == 0 { ui.emptyHit = (t, d.edits) }
         d.textView.setSelectedRange(t)
         d.textView.scrollRangeToVisible(t)
         d.textView.showFindIndicator(for: t)
@@ -434,7 +441,7 @@ extension EditorArea {
             let s = snap as String
             var out = "", n = 0, start = 0, end = 0
             re.enumerateMatches(in: s, options: [], range: NSRange(location: 0, length: snap.length)) { m, _, _ in
-                guard let m, m.range.length > 0 else { return }
+                guard let m else { return } // zero-length matches count too (^ -> "> "), as in stringByReplacingMatches
                 if n == 0 { start = m.range.location; end = start }
                 out += snap.substring(with: NSRange(location: end, length: m.range.location - end)) + re.replacementString(for: m, in: s, offset: 0, template: template)
                 end = NSMaxRange(m.range)
@@ -468,16 +475,19 @@ extension EditorArea {
                              : (ui.matches.last { NSMaxRange($0) <= sel.location } ?? ui.matches.last)
         } else if let re = FindEngine.regex(findBar.options) { // no list yet (still searching) or a large file: look in a window around the caret
             // on a background copy of the window; the selection moves when it answers
-            let len = d.ns.length, span = 8 << 20
+            let len = d.ns.length, span = 8 << 20, margin = 256
             let from = min(NSMaxRange(sel), len)
             let range = forward ? NSRange(location: from, length: min(span, len - from))
                                 : NSRange(location: max(0, sel.location - span), length: min(span, sel.location))
-            let snap = d.ns.substring(with: range) as NSString, mark = d.edits
+            // copy a little context on each side so ^, $, \b and lookarounds see the real neighbors, not the cut
+            let lo = max(0, range.location - margin), outer = NSRange(location: lo, length: min(len, NSMaxRange(range) + margin) - lo)
+            let snap = d.ns.substring(with: outer) as NSString, mark = d.edits
+            let inner = NSRange(location: range.location - lo, length: range.length)
             ui.stepToken += 1
             let token = ui.stepToken
             DispatchQueue.global(qos: .userInitiated).async { [weak self, weak d] in
-                let ms = re.matches(in: snap as String, options: [], range: NSRange(location: 0, length: snap.length)).map(\.range).filter { $0.length > 0 }
-                let hit = (forward ? ms.first : ms.last).map { NSRange(location: $0.location + range.location, length: $0.length) }
+                let ms = re.matches(in: snap as String, options: [.withTransparentBounds, .withoutAnchoringBounds], range: inner).map(\.range).filter { $0.length > 0 }
+                let hit = (forward ? ms.first : ms.last).map { NSRange(location: $0.location + lo, length: $0.length) }
                 DispatchQueue.main.async {
                     guard let self, let d, token == self.ui.stepToken, d.edits == mark, d === self.current else { return }
                     if let t = hit { self.jumpToMatch(d, t) } else { self.findBar.setCount(current: 0, total: 0) } // nothing in the 8 MB around the caret
@@ -1193,6 +1203,16 @@ func reviewSelfTest() {
     spin(10) { d.textView.selectedRange().location >= from && d.textView.selectedRange().length == 3 }
     let hit = d.textView.selectedRange()
     precondition(hit.location >= from && hit.length == 3 && d.ns.substring(with: hit) == "the", "find next in a large file: \(hit)")
+    // the search window starts mid-line: ^ must not match at the cut
+    area.findBar.setRegex(true)
+    area.findBar.set(query: "^.")
+    let cut = hit.location + 1 // between "t" and "he"
+    d.textView.setSelectedRange(NSRange(location: cut, length: 0))
+    area.findNext()
+    spin(10) { d.textView.selectedRange().length == 1 }
+    let lineHit = d.textView.selectedRange()
+    precondition(lineHit.length == 1 && lineHit.location > cut && d.ns.character(at: lineHit.location - 1) == 10 && d.ns.substring(with: lineHit) == "r", "^ in a large-file window: \(lineHit)")
+    area.findBar.setRegex(false)
     area.closeFind()
 
     // a big TS file has colors on its first screen before the load is done
@@ -1299,6 +1319,21 @@ func replaceSelfTest() {
     area.replaceAll { _ in }
     spin(10) { (ad2.ns as String) != "aab\naab\n" }
     precondition(ad2.ns as String == "Xab\nXab\n", "replace all with an anchor: \((ad2.ns as String).debugDescription)")
+    // zero-length matches: Replace All puts text at each line start, Replace does it one at a time
+    area.open(make("empty.txt", "a\nb"))
+    let ed = area.current!
+    area.findBar.set(query: "^"); area.findBar.setReplacement("> ")
+    area.replaceAll { _ in }
+    spin(10) { (ed.ns as String) != "a\nb" }
+    precondition(ed.ns as String == "> a\n> b", "replace all with ^: \((ed.ns as String).debugDescription)")
+    area.open(make("empty2.txt", "a\nb"))
+    let ed2 = area.current!
+    area.findBar.set(query: "$"); area.findBar.setReplacement(";")
+    ed2.textView.setSelectedRange(NSRange(location: 0, length: 0))
+    area.replaceCurrent()
+    precondition(ed2.ns as String == "a\nb" && ed2.textView.selectedRange() == NSRange(location: 1, length: 0), "first Replace only selects the empty match")
+    area.replaceCurrent(); area.replaceCurrent()
+    precondition(ed2.ns as String == "a;\nb;", "one at a time with $, no double insert: \((ed2.ns as String).debugDescription)")
     area.findBar.setRegex(false)
     area.closeFind()
     area.showFind()

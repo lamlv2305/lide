@@ -68,4 +68,5 @@ Spec: spec.md. Brief: context.md. Size L, run as 3 batches, every merge leaves a
 - [x] security delta re-check: no crit/high/med; lows fixed in r8 (replaceAll off main), r9 (trust depth)
 - [x] r12 anchored regex replace, r13 alert text, r7 reverted - merged; reviewer SHIP at 5efc675
 Status: DONE except Done check 9 (live screenshot needs Screen Recording permission; human to look once)
-Open items: Rust/TS LSP unverified (servers not installed); Replace skips zero-length regex matches (e.g. ^ -> "> "); large-file Find Next window can false-match ^ at window start; Replace All ~0.5 s on thousands of matches (accepted); save drops owner/ACL/xattr (accepted); build/lide.app stale (rebuild after quitting PID 49262).
+- [x] 2026-12-13: zero-length regex replace (^ -> "> "), large-file Find Next no longer matches ^ at the window cut; build/lide.app rebuilt
+Open items: Rust/TS LSP unverified (servers not installed); Replace All ~0.5 s on thousands of matches (accepted); save drops owner/ACL/xattr (accepted).
