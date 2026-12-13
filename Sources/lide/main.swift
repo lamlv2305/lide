@@ -77,6 +77,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         tree.onOpen = { [weak self] url in self?.editor.open(url) }
         tree.git = git
         settings.onChange = { [weak self] in self?.editor.applyFont(); self?.tree.refresh() }
+        settings.onFound = { [weak self] in // servers installed since launch
+            self?.editor.docs.filter { $0.lsp == nil && !$0.large && $0.readOnlyReason == nil }.forEach { LSPHub.shared.attach($0) }
+        }
         search.onPick = { [weak self] url, hit in
             guard let self else { return }
             self.editor.open(url)

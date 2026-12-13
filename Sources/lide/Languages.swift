@@ -20,7 +20,7 @@ struct LanguagePack {
         LanguagePack(lang: .tsx, extensions: ["tsx"], lspId: "typescriptreact", server: ("typescript-language-server", ["--stdio"]), ts: .tsx, lineComment: "//", indent: 2),
         LanguagePack(lang: .md, extensions: ["md", "markdown"], lspId: "markdown", server: nil, ts: nil, lineComment: nil, indent: nil),
         LanguagePack(lang: .json, extensions: ["json", "jsonc"], lspId: "json", server: nil, ts: nil, lineComment: nil, indent: 2),
-        LanguagePack(lang: .yaml, extensions: ["yaml", "yml"], lspId: "yaml", server: nil, ts: nil, lineComment: "#", indent: 2),
+        LanguagePack(lang: .yaml, extensions: ["yaml", "yml"], lspId: "yaml", server: ("yaml-language-server", ["--stdio"]), ts: nil, lineComment: "#", indent: 2),
     ]
     private static let byExtension: [String: LanguagePack] = Dictionary(table.flatMap { p in p.extensions.map { ($0, p) } }) { a, _ in a }
     private static let byLang: [Lang: LanguagePack] = Dictionary(uniqueKeysWithValues: table.map { ($0.lang, $0) })

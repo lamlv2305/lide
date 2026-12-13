@@ -257,8 +257,11 @@ final class Doc: NSObject, NSTextStorageDelegate {
         let font = Prefs.font
         let cw = ("m" as NSString).size(withAttributes: [.font: font]).width
         let clip = scroll.contentView
+        let wrap = Prefs.wordWrap
+        if scroll.hasHorizontalScroller == wrap { scroll.hasHorizontalScroller = !wrap }
         // the gutter floats over the clip view and shows up as a left inset
-        let w = max(CGFloat(widestLine + 2) * cw + 2 * textView.textContainerInset.width, scroll.contentSize.width - clip.contentInsets.left)
+        let fill = scroll.contentSize.width - clip.contentInsets.left
+        let w = wrap ? fill : max(CGFloat(widestLine + 2) * cw + 2 * textView.textContainerInset.width, fill)
         if abs(textView.frame.width - w) > 0.5 { textView.frame.size.width = w }
         let fixed = clip.constrainBoundsRect(clip.bounds).origin
         if fixed != clip.bounds.origin { clip.setBoundsOrigin(fixed) }
@@ -419,6 +422,7 @@ final class EditorArea: NSObject, NSTextViewDelegate {
     override init() {
         super.init()
         findBar.isHidden = true
+        host.clipsToBounds = true // the gutter's edge line draws past the scroll view, into the tab bar
         for v in [tabBar, findBar, host] { v.translatesAutoresizingMaskIntoConstraints = false; view.addSubview(v) }
         findHeight = findBar.heightAnchor.constraint(equalToConstant: 0)
         NSLayoutConstraint.activate([
@@ -673,8 +677,11 @@ final class EditorArea: NSObject, NSTextViewDelegate {
 
     func undoManager(for view: NSTextView) -> UndoManager? { doc(view)?.undo }
 
-    // Enter keeps the indent of the current line.
+    // Enter keeps the indent of the current line. Tab / Shift-Tab shift a column selection or whole lines.
     func textView(_ tv: NSTextView, doCommandBy sel: Selector) -> Bool {
+        let tab = #selector(NSResponder.insertTab(_:)), backtab = #selector(NSResponder.insertBacktab(_:))
+        if sel == tab || sel == backtab, let d = doc(tv),
+           indentBlock(tv, unit: d.usesTabs ? "\t" : String(repeating: " ", count: d.indentStep), out: sel == backtab) { return true }
         if sel == #selector(NSResponder.insertTab(_:)), let d = doc(tv), !d.usesTabs { // spaces up to the next indent stop
             let s = d.ns, r = tv.selectedRange()
             let col = Indent.column(s, from: s.lineRange(for: NSRange(location: r.location, length: 0)).location, to: r.location, tab: Prefs.tabSize)

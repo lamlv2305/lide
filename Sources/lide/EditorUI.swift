@@ -981,6 +981,7 @@ func editorUISelfTest() {
     diskSelfTest()
     reviewSelfTest()
     replaceSelfTest()
+    indentBlockSelfTest()
     scrollSelfTest()
     trustStatusSelfTest()
     print("editor ui selftest ok")
@@ -1404,4 +1405,78 @@ func scrollSelfTest() {
     atGutter(area.docs[0], "after a tab switch")
     area.show(d)
     atGutter(d, "after switching back")
+}
+
+/// Tab / Shift-Tab on a column selection or whole lines, through the editor (LSP feed, tree-sitter), and word wrap.
+func indentBlockSelfTest() {
+    // plain text view, four-space unit
+    let bt = NSTextView()
+    let ind = "    "
+    bt.string = "a => 1\nbb => 2\nc\n"
+    let col = { (a: Int, b: Int, c: Int) in [NSRange(location: a, length: 2), NSRange(location: b, length: 2), NSRange(location: c, length: 0)].map { NSValue(range: $0) } }
+    bt.selectedRanges = col(2, 10, 15)
+    precondition(indentBlock(bt, unit: ind, out: false) && bt.string == "a \(ind)=> 1\nbb \(ind)=> 2\nc\n", "block indent: \(bt.string)")
+    precondition(bt.selectedRanges.map(\.rangeValue) == [NSRange(location: 2 + ind.count, length: 2), NSRange(location: 10 + 2 * ind.count, length: 2)], "block keeps selection")
+    _ = indentBlock(bt, unit: ind, out: true)
+    precondition(bt.string == "a => 1\nbb => 2\nc\n", "block outdent: \(bt.string)")
+    bt.selectedRanges = [NSValue(range: NSRange(location: 0, length: 3))]
+    precondition(!indentBlock(bt, unit: ind, out: false), "one-line selection: normal Tab")
+    bt.string = "a\n\n  b\nc\n"
+    bt.setSelectedRange(NSRange(location: 0, length: 6)) // "a" through "  b", empty line between
+    precondition(indentBlock(bt, unit: ind, out: false) && bt.string == "\(ind)a\n\n\(ind)  b\nc\n", "line indent: \(bt.string)")
+    precondition(bt.selectedRange() == NSRange(location: 0, length: 6 + 2 * ind.count), "line indent keeps lines selected: \(bt.selectedRange())")
+    _ = indentBlock(bt, unit: ind, out: true)
+    precondition(bt.string == "a\n\n  b\nc\n" && bt.selectedRange() == NSRange(location: 0, length: 6), "line outdent: \(bt.string) \(bt.selectedRange())")
+    bt.string = "x\n\tfoo\n"
+    bt.setSelectedRange(NSRange(location: 4, length: 0)) // caret inside "\tfoo"
+    precondition(indentBlock(bt, unit: ind, out: true) && bt.string == "x\nfoo\n" && bt.selectedRange().location == 3, "caret outdent: \(bt.string)")
+
+    // through the editor: a Go file (tabs) gets tabs, LSP shadow and tree-sitter follow the multi-line edit
+    let wasActive = Bench.active, wasWrap = Prefs.wordWrap
+    Bench.active = true
+    let dir = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("lide-indent-\(getpid())")
+    try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { Bench.active = wasActive; Prefs.wordWrap = wasWrap; try? FileManager.default.removeItem(at: dir) }
+    let area = EditorArea()
+    let win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 600), styleMask: [.titled], backing: .buffered, defer: false)
+    win.contentView = area.view
+    win.contentView?.layoutSubtreeIfNeeded()
+    let u = dir.appendingPathComponent("i.go")
+    try? "package x\n\nfunc a() {\n\tx := 1\n\t_ = x\n}\n".write(to: u, atomically: true, encoding: .utf8)
+    area.open(u)
+    let d = area.current!, tv = d.textView
+    let end = Date(timeIntervalSinceNow: 10)
+    while d.syntax.ts == nil && Date() < end { RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.01)) }
+    precondition(d.syntax.ts != nil && d.usesTabs, "go file parsed, indented with tabs")
+    let shadow = LSPShadow(d.ns.copy() as! NSString, version: 1)
+    d.editHook = { r, delta, t in precondition(shadow.applyEdit(edited: r, delta: delta, text: t) != nil, "shadow refused \(r) \(delta)") }
+    let body = (d.ns as String as NSString).range(of: "\tx := 1\n\t_ = x\n")
+    tv.setSelectedRange(body)
+    precondition(area.textView(tv, doCommandBy: #selector(NSResponder.insertTab(_:))), "Tab on two lines is ours")
+    precondition(d.ns as String == "package x\n\nfunc a() {\n\t\tx := 1\n\t\t_ = x\n}\n", "go block indent uses tabs: \((d.ns as String).debugDescription)")
+    precondition(shadow.text as String == d.ns as String, "LSP shadow follows block indent")
+    precondition(area.textView(tv, doCommandBy: #selector(NSResponder.insertBacktab(_:))), "Shift-Tab is ours")
+    precondition(d.ns as String == "package x\n\nfunc a() {\n\tx := 1\n\t_ = x\n}\n" && shadow.text as String == d.ns as String, "block outdent back: \((d.ns as String).debugDescription)")
+    let now = d.ns.copy() as! NSString
+    let caps = { (t: TSDoc) in t.highlight(NSRange(location: 0, length: now.length)).map { "\($0.0.location),\($0.0.length),\($0.1)" }.joined(separator: ";") }
+    precondition(caps(d.syntax.ts!) == caps(TSDoc(.go, text: now)), "tree-sitter follows block indent")
+
+    // word wrap: the view fills the window, no sideways scroll, a long line takes several rows
+    tv.insertText("// " + String(repeating: "word ", count: 200) + "\n", replacementRange: NSRange(location: d.ns.length, length: 0))
+    Prefs.wordWrap = true
+    area.applyFont()
+    let fill = d.scroll.contentSize.width - d.scroll.contentView.contentInsets.left
+    precondition(abs(tv.frame.width - fill) < 1 && !d.scroll.hasHorizontalScroller, "wrap: width \(tv.frame.width) fill \(fill)")
+    let lm = tv.layoutManager!, longLine = (d.ns as String as NSString).range(of: "// word")
+    var rows = 0, g = lm.glyphRange(forCharacterRange: (d.ns as NSString).lineRange(for: longLine), actualCharacterRange: nil)
+    lm.enumerateLineFragments(forGlyphRange: g) { _, _, _, _, _ in rows += 1 }
+    precondition(rows > 1, "long line wraps: \(rows) rows")
+    Prefs.wordWrap = false
+    area.applyFont()
+    precondition(tv.frame.width > fill && d.scroll.hasHorizontalScroller, "no wrap: wide view again")
+    g = lm.glyphRange(forCharacterRange: (d.ns as NSString).lineRange(for: longLine), actualCharacterRange: nil)
+    rows = 0
+    lm.enumerateLineFragments(forGlyphRange: g) { _, _, _, _, _ in rows += 1 }
+    precondition(rows == 1, "no wrap: one row, got \(rows)")
+    print("indent block selftest ok")
 }

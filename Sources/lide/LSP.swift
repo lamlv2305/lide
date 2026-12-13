@@ -57,17 +57,25 @@ final class LSPHub {
     }
 
     /// An app started from Finder has no shell PATH, so ask the login shell once, off the main thread.
-    func resolvePath() {
+    func resolvePath(then done: @escaping () -> Void = {}) {
         DispatchQueue.global().async {
             let p = shellPath()
             DispatchQueue.main.async {
                 self.path = p
                 Ripgrep.dirs = sanitizePath(p, root: self.root)
+                self.statuses = self.statuses.filter { $0.value != .notFound } // look again on the new PATH
                 let w = self.waiting
                 self.waiting = []
                 w.forEach { $0() }
+                done()
             }
         }
+    }
+
+    /// Full path of a server binary on the sanitized PATH; nil if missing or PATH isn't known yet.
+    func find(_ cmd: String) -> String? {
+        guard let path else { return nil }
+        return sanitizePath(path, root: root).lazy.map { $0 + "/" + cmd }.first(where: FileManager.default.isExecutableFile)
     }
 
     func reset(root: URL) {
@@ -95,7 +103,7 @@ final class LSPHub {
         var client = clients[server.cmd]
         if client == nil {
             guard statuses[server.cmd] != .notFound else { return }
-            guard let exe = clean.lazy.map({ $0 + "/" + server.cmd }).first(where: FileManager.default.isExecutableFile) else {
+            guard let exe = find(server.cmd) else {
                 FileHandle.standardError.write("lide: \(server.cmd) not found on PATH, using basic colors\n".data(using: .utf8)!)
                 setStatus(server.cmd, .notFound)
                 return

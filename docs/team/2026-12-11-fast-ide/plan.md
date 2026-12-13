@@ -69,4 +69,5 @@ Spec: spec.md. Brief: context.md. Size L, run as 3 batches, every merge leaves a
 - [x] r12 anchored regex replace, r13 alert text, r7 reverted - merged; reviewer SHIP at 5efc675
 Status: DONE except Done check 9 (live screenshot needs Screen Recording permission; human to look once)
 - [x] 2026-12-13: zero-length regex replace (^ -> "> "), large-file Find Next no longer matches ^ at the window cut; build/lide.app rebuilt
+- [x] 2026-12-13: merged main 4755920 (ported onto branch): sidebar Settings with indent rows + Language Servers page, word wrap, yaml-language-server, Tab/Shift-Tab block indent, gutter clip
 Open items: Rust/TS LSP unverified (servers not installed); Replace All ~0.5 s on thousands of matches (accepted); save drops owner/ACL/xattr (accepted).
