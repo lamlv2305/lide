@@ -153,6 +153,18 @@ func languageName(_ l: Lang) -> String {
     }
 }
 
+/// Menu item that runs a closure.
+final class ActionItem: NSMenuItem {
+    private let run: () -> Void
+    init(_ title: String, _ run: @escaping () -> Void) {
+        self.run = run
+        super.init(title: title, action: #selector(fire), keyEquivalent: "")
+        target = self
+    }
+    required init(coder: NSCoder) { fatalError() }
+    @objc private func fire() { run() }
+}
+
 // MARK: EditorArea: wiring
 
 /// Right-click on the tab bar: the menu is filled when it opens and acts on the active tab (the bar's hit test is private).
@@ -220,26 +232,83 @@ extension EditorArea {
 
     func statusInfo() -> StatusInfo {
         guard let d = current else { return StatusInfo() }
-        let p = d.position(d.textView.selectedRange().location)
-        var lsp = ""
+        let caret = d.textView.selectedRange().location
+        let p = d.position(caret)
+        var lsp = "", look = StatusInfo.LSPLook.none
         if !d.large, let st = LSPHub.shared.status(for: d) {
             switch st {
             case .restricted: lsp = "Restricted"
             case .server(let s):
                 let cmd = d.lang?.server?.cmd ?? ""
                 switch s {
-                case .ready: lsp = cmd
-                case .starting: lsp = cmd + ": starting"
-                case .notFound: lsp = cmd + ": not found"
-                case .crashed: lsp = cmd + ": crashed"
+                case .ready: lsp = cmd; look = .ready
+                case .starting: lsp = cmd + ": starting"; look = .busy
+                case .notFound: lsp = cmd + ": not found"; look = .bad
+                case .crashed: lsp = cmd + ": crashed"; look = .bad
                 }
             }
         }
-        return StatusInfo(errors: d.diagCounts.errors, warnings: d.diagCounts.warnings, line: (p["line"] ?? 0) + 1, col: (p["character"] ?? 0) + 1,
-                          lang: d.lang.map(languageName) ?? "Plain Text", lsp: lsp)
+        // Col counts a tab as the columns it covers, like VS Code; on a huge line just the character offset
+        let ch = p["character"] ?? 0, lineStart = caret - ch
+        let col = ch <= 10_000 ? Indent.column(d.ns, from: lineStart, to: caret, tab: Prefs.tabSize) : ch
+        let sel = d.textView.selectedRanges.map(\.rangeValue)
+        return StatusInfo(errors: d.diagCounts.errors, warnings: d.diagCounts.warnings, line: (p["line"] ?? 0) + 1, col: col + 1,
+                          lang: d.lang.map(languageName) ?? "Plain Text", lsp: lsp, lspLook: look,
+                          selected: sel.reduce(0) { $0 + $1.length }, cursors: sel.count,
+                          indent: d.usesTabs ? "Tab Size: \(Prefs.tabSize)" : "Spaces: \(d.indentStep)",
+                          encoding: d.hasBOM ? "UTF-8 with BOM" : "UTF-8", eol: d.crlf ? "CRLF" : "LF")
     }
 
     func emitStatus() { onStatus?(statusInfo()) }
+
+    /// Click on the language or LSP item: which server this file uses, where its binary lives, and what to do about it.
+    func lspMenu() -> NSMenu {
+        let m = NSMenu()
+        m.autoenablesItems = false
+        func info(_ s: String) { let i = NSMenuItem(title: s, action: nil, keyEquivalent: ""); i.isEnabled = false; m.addItem(i) }
+        guard let d = current else { return m }
+        let hub = LSPHub.shared, home = NSHomeDirectory()
+        func short(_ p: String) -> String { p.hasPrefix(home + "/") ? "~" + p.dropFirst(home.count) : p }
+        if let cmd = d.lang?.server?.cmd {
+            if d.large { info("\(cmd): off, the file is over \(Doc.largeBytes >> 20) MB") }
+            else if d.readOnlyReason != nil { info("\(cmd): off, the file is read-only") }
+            else {
+                switch hub.status(for: d) {
+                case .restricted?: info("\(cmd): not started, this folder is not trusted")
+                case nil: info("\(cmd): not started")
+                case .server(let s)?:
+                    let word = switch s { case .ready: "running"; case .starting: "starting"; case .notFound: "not found on PATH"; case .crashed: "crashed" }
+                    info("\(cmd): \(word)")
+                    if let exe = hub.exe(for: cmd) ?? hub.find(cmd) {
+                        info("Binary: " + short(exe))
+                        let real = URL(fileURLWithPath: exe).resolvingSymlinksInPath().path
+                        if real != exe { info("Links to: " + short(real)) }
+                        if let root = hub.root { info("Workspace: " + short(root.path)) }
+                        m.addItem(.separator())
+                        m.addItem(ActionItem("Copy Binary Path") { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(exe, forType: .string) })
+                        m.addItem(ActionItem("Restart \(cmd)") { [weak self] in self?.restartServer(cmd) })
+                    }
+                }
+            }
+        } else {
+            info("No language server for \(d.lang.map(languageName) ?? "plain text")")
+        }
+        m.addItem(.separator())
+        m.addItem(ActionItem("Language Servers…") { [weak self] in self?.onShowServers() })
+        return m
+    }
+
+    /// Fresh server process for every open doc that uses cmd.
+    func restartServer(_ cmd: String) {
+        let users = docs.filter { $0.lang?.server?.cmd == cmd }
+        LSPHub.shared.restart(cmd, files: users.map(\.url))
+        for d in users {
+            d.lsp = nil
+            diagnostics(d.url, [])
+            if !d.large && d.readOnlyReason == nil { LSPHub.shared.attach(d) }
+        }
+        emitStatus()
+    }
 
     func docShown(_ d: Doc) {
         emitStatus()
@@ -896,6 +965,15 @@ func runUICheck(path: String) -> Int32 {
     report("replace", n >= 2 && (d.ns as String) == want, "\(n) replaced, text matches a plain replace: \((d.ns as String) == want)")
     area.closeFind()
 
+    // status bar menu: says where the server binary is; Restart gives a new process that gets ready again
+    let titles = area.lspMenu().items.map(\.title)
+    let bin = hub.exe(for: cmd) ?? ""
+    let pid = hub.statuses[cmd]
+    area.restartServer(cmd)
+    let restarted = hub.exe(for: cmd) != nil && wait(30) { hub.statuses[cmd] == .ready } && d.lsp != nil
+    report("lsp menu", pid == .ready && titles.contains("\(cmd): running") && titles.contains { $0.hasPrefix("Binary: ") } && FileManager.default.isExecutableFile(atPath: bin) && restarted,
+           "\(bin), restart ready: \(restarted)")
+
     hub.shutdown()
     return fails > 0 ? 1 : 0
 }
@@ -982,6 +1060,7 @@ func editorUISelfTest() {
     reviewSelfTest()
     replaceSelfTest()
     indentBlockSelfTest()
+    statusBarSelfTest()
     scrollSelfTest()
     trustStatusSelfTest()
     print("editor ui selftest ok")
@@ -1479,4 +1558,52 @@ func indentBlockSelfTest() {
     lm.enumerateLineFragments(forGlyphRange: g) { _, _, _, _, _ in rows += 1 }
     precondition(rows == 1, "no wrap: one row, got \(rows)")
     print("indent block selftest ok")
+}
+
+/// Status bar values like VS Code (indent, encoding, line endings, selection, Col with tabs) and what a narrow bar drops.
+func statusBarSelfTest() {
+    let wasActive = Bench.active
+    Bench.active = true
+    let dir = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("lide-status-\(getpid())")
+    try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { Bench.active = wasActive; try? FileManager.default.removeItem(at: dir) }
+    let area = EditorArea()
+    let win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 600), styleMask: [.titled], backing: .buffered, defer: false)
+    win.contentView = area.view
+    func open(_ name: String, _ data: Data) -> Doc { let u = dir.appendingPathComponent(name); try? data.write(to: u); area.open(u); return area.current! }
+
+    let g = open("a.go", Data("package x\n\nfunc a() {\n\tx := 1\n}\n".utf8))
+    g.textView.setSelectedRange(NSRange(location: (g.ns as String as NSString).range(of: "x :=").location, length: 0))
+    var st = area.statusInfo()
+    precondition(st.indent == "Tab Size: \(Prefs.tabSize)" && st.encoding == "UTF-8" && st.eol == "LF", "go file: \(st)")
+    precondition(st.line == 4 && st.col == Prefs.tabSize + 1 && st.position == "Ln 4, Col \(Prefs.tabSize + 1)", "Col counts the tab's columns: \(st.position)")
+    g.textView.setSelectedRange(NSRange(location: 0, length: 7))
+    precondition(area.statusInfo().position == "Ln 1, Col 1 (7 selected)", "selection count: \(area.statusInfo().position)")
+    g.textView.selectedRanges = [NSRange(location: 0, length: 1), NSRange(location: 11, length: 1)].map { NSValue(range: $0) }
+    precondition(area.statusInfo().position.hasSuffix("(2 selections)"), "several selections: \(area.statusInfo().position)")
+
+    let t = open("b.ts", Data([0xEF, 0xBB, 0xBF]) + Data("function f() {\r\n  return 1\r\n}\r\n".utf8))
+    st = area.statusInfo()
+    precondition(t.crlf && st.indent == "Spaces: 2" && st.encoding == "UTF-8 with BOM" && st.eol == "CRLF" && st.lang == "TypeScript", "ts file: \(st)")
+
+    // narrow bar: encoding, then line endings, then indent go first; position, language and LSP stay
+    let bar = StatusBar(frame: NSRect(x: 0, y: 0, width: 1000, height: Style.statusH))
+    bar.info = StatusInfo(errors: 1, warnings: 2, line: 10, col: 3, lang: "Go", lsp: "gopls", lspLook: .ready, indent: "Tab Size: 4", encoding: "UTF-8 with BOM", eol: "LF")
+    precondition(bar.visibleTexts() == ["Ln 10, Col 3", "Tab Size: 4", "UTF-8 with BOM", "LF", "Go", "gopls"], "wide bar: \(bar.visibleTexts())")
+    bar.frame.size.width = 330
+    let narrow = bar.visibleTexts()
+    precondition(!narrow.contains("UTF-8 with BOM") && narrow.contains("Ln 10, Col 3") && narrow.contains("Go") && narrow.contains("gopls"), "narrow bar: \(narrow)")
+    bar.frame.size.width = 120
+    precondition(bar.visibleTexts() == ["Ln 10, Col 3", "Go", "gopls"], "tiny bar keeps the essentials: \(bar.visibleTexts())")
+    // the language/LSP menu without a server: says why, always offers the settings page
+    _ = open("c.md", Data("# hi\n".utf8))
+    precondition(area.lspMenu().items.map(\.title) == ["No language server for Markdown", "", "Language Servers…"], "md menu: \(area.lspMenu().items.map(\.title))")
+    area.show(g)
+    let gm = area.lspMenu().items.map(\.title)
+    precondition(gm.first == "gopls: not started, this folder is not trusted" && gm.last == "Language Servers…", "untrusted go menu: \(gm)")
+    var shown = false
+    area.onShowServers = { shown = true }
+    (area.lspMenu().items.last as? ActionItem).map { _ = $0.target?.perform($0.action, with: $0) }
+    precondition(shown, "Language Servers… opens settings")
+    print("status bar selftest ok")
 }

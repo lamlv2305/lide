@@ -29,7 +29,8 @@ import AppKit
         }
         shot("statusbar", 720, Style.statusH, dark: dark) { _ in
             let s = StatusBar(frame: NSRect(x: 0, y: 0, width: 720, height: Style.statusH))
-            s.info = StatusInfo(errors: 2, warnings: 5, line: 128, col: 17, lang: "Go", lsp: "gopls ready"); return s
+            s.info = StatusInfo(errors: 2, warnings: 5, line: 128, col: 17, lang: "Go", lsp: "gopls", lspLook: .ready, selected: 12,
+                                indent: "Tab Size: 4", encoding: "UTF-8", eol: "LF"); return s
         }
         shot("palette", 560, 300, dark: dark, pad: 24) { _ in
             let pl = PalettePanel(frame: NSRect(x: 0, y: 0, width: 560, height: 100))

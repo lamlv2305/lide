@@ -78,6 +78,16 @@ final class LSPHub {
         return sanitizePath(path, root: root).lazy.map { $0 + "/" + cmd }.first(where: FileManager.default.isExecutableFile)
     }
 
+    /// Binary of the running server for cmd, nil when none was started.
+    func exe(for cmd: String) -> String? { clients[cmd]?.exe }
+
+    /// Stop the server for cmd and forget it; the caller attaches its docs again. Their diagnostics are dropped.
+    func restart(_ cmd: String, files: [URL]) {
+        clients.removeValue(forKey: cmd)?.stop()
+        statuses[cmd] = nil
+        for u in files { diagnostics[u] = nil }
+    }
+
     func reset(root: URL) {
         shutdown()
         self.root = root
@@ -174,7 +184,8 @@ final class LSPClient {
         init(langId: String, text: @escaping () -> NSString?, doc: Doc?) { self.langId = langId; self.text = text; self.doc = doc }
     }
 
-    private let exe: String, args: [String], root: URL, path: [String]
+    let exe: String // full path of the server binary, as found on PATH
+    private let args: [String], root: URL, path: [String]
     private var proc = Process()
     private var input = Pipe()
     private var gen = 0

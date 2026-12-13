@@ -43,6 +43,7 @@ final class Doc: NSObject, NSTextStorageDelegate {
     var cancelled = false // closed while loading
     private(set) var loading = false // slices are appending: edit side effects off
     var hasBOM = false // the file began with a UTF-8 byte order mark: decoding drops it, save writes it back
+    var crlf = false // the first line break in the file is \r\n (status bar only; Enter still inserts \n)
     var readOnlyReason: String? // not valid UTF-8, read error, over the size cap: shown, never edited or saved
     var onDisk: DiskStamp? // size and mtime when the file was opened (or last saved): save asks if the disk moved on
     let syntax = SyntaxState()
@@ -415,6 +416,7 @@ final class EditorArea: NSObject, NSTextViewDelegate {
     var onSaved: () -> Void = {}
     /// Fired on selection change, doc switch, diagnostics change and LSP status change (t6b shows it in the status bar).
     var onStatus: ((StatusInfo) -> Void)?
+    var onShowServers: () -> Void = {} // Settings, Language Servers page
     private(set) var current: Doc?
     let ui = EditorUIState() // find, hover and completion state (EditorUI.swift)
     var findHeight: NSLayoutConstraint!
@@ -471,6 +473,7 @@ final class EditorArea: NSObject, NSTextViewDelegate {
         d.textView.setSelectedRange(NSRange(location: 0, length: 0)) // open at the top, not after the text that was set
         d.textView.scrollRangeToVisible(NSRange(location: 0, length: 0))
         d.hasBOM = head.starts(with: [0xEF, 0xBB, 0xBF])
+        if let nl = head.firstIndex(of: 10), nl > head.startIndex { d.crlf = head[nl - 1] == 13 }
         if !valid { d.markInvalid() }
         trace("  Doc init", since: t1)
         d.textView.delegate = self
@@ -779,7 +782,7 @@ final class EditorArea: NSObject, NSTextViewDelegate {
     }
 
     func saveCurrent() { if let c = current { save(c) } }
-    func applyFont() { docs.forEach { $0.applyFont() } }
+    func applyFont() { docs.forEach { $0.applyFont() }; emitStatus() } // tab size and indent shown in the status bar
     func closeCurrent() { if let c = current { close(c) } }
 
     @discardableResult

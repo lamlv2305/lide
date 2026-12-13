@@ -1,19 +1,77 @@
 import AppKit
 
 struct StatusInfo {
+    enum LSPLook { case none, ready, busy, bad }
     var errors = 0, warnings = 0
     var line = 1, col = 1
     var lang = ""
     var lsp = ""
+    var lspLook = LSPLook.none
+    var selected = 0, cursors = 1 // selected characters, number of selections
+    var indent = "" // "Spaces: 4" or "Tab Size: 4"
+    var encoding = "", eol = ""
+
+    var position: String {
+        let base = "Ln \(line), Col \(col)"
+        if cursors > 1 { return base + " (\(cursors) selections)" }
+        return selected > 0 ? base + " (\(selected) selected)" : base
+    }
 }
 
-// Left: diagnostic counts. Right: line:col, language, LSP status.
+// Left: diagnostic counts. Right, like VS Code: position, indentation, encoding, line endings, language, LSP status.
 final class StatusBar: StyledView {
     var info = StatusInfo() { didSet { needsDisplay = true; window?.invalidateCursorRects(for: self) } }
     var onTrust: () -> Void = {} // click on "Restricted Mode - Trust"
+    var lspMenu: () -> NSMenu? = { nil } // click on the language or LSP item
     static let restricted = "Restricted"
-    private var trustRect = NSRect.zero
+    private var trustRect = NSRect.zero, lspRect = NSRect.zero
     override var intrinsicContentSize: NSSize { NSSize(width: NSView.noIntrinsicMetric, height: Style.statusH) }
+
+    private struct Item { var text: String; var color: NSColor; var font: NSFont; var icon: NSImage? = nil; var drop = 0; var trust = false; var menu = false } // drop: higher goes first when narrow
+
+    private func items(_ p: Pal) -> [Item] {
+        let f = Style.uiSmall
+        var lsp = Item(text: info.lsp, color: p.muted, font: f, menu: true)
+        if info.lsp == Self.restricted {
+            lsp = Item(text: "Restricted Mode - Trust", color: p.warn, font: .systemFont(ofSize: 12, weight: .semibold), trust: true)
+        } else {
+            switch info.lspLook {
+            case .none: break
+            case .ready: lsp.icon = Style.symbol("checkmark", 10, p.muted, weight: .semibold)
+            case .busy: lsp.icon = Style.symbol("arrow.triangle.2.circlepath", 10, p.muted)
+            case .bad: lsp.icon = Style.symbol("exclamationmark.triangle", 10, p.warn); lsp.color = p.warn
+            }
+        }
+        // left to right as drawn
+        return [
+            Item(text: info.position, color: p.text, font: f),
+            Item(text: info.indent, color: p.muted, font: f, drop: 1),
+            Item(text: info.encoding, color: p.muted, font: f, drop: 3),
+            Item(text: info.eol, color: p.muted, font: f, drop: 2),
+            Item(text: info.lang, color: p.muted, font: f, menu: true),
+            lsp,
+        ].filter { !$0.text.isEmpty }
+    }
+
+    private static func width(_ it: Item) -> CGFloat {
+        ceil((it.text as NSString).size(withAttributes: [.font: it.font]).width) + (it.icon == nil ? 0 : 16)
+    }
+
+    /// Texts of the right-side items that fit next to `left` points of diagnostics, dropping the least useful first.
+    private func fitted(_ all: [Item], left: CGFloat) -> [Item] {
+        var shown = all
+        let room = bounds.width - left - 2 * Style.s12
+        while shown.reduce(0, { $0 + Self.width($1) + Style.s16 }) > room, let worst = shown.indices.filter({ shown[$0].drop > 0 }).max(by: { shown[$0].drop < shown[$1].drop }) {
+            shown.remove(at: worst)
+        }
+        return shown
+    }
+
+    func visibleTexts() -> [String] { fitted(items(pal), left: leftWidth()).map(\.text) }
+
+    private func leftWidth() -> CGFloat {
+        [info.errors, info.warnings].reduce(Style.s12) { $0 + 18 + ceil(("\($1)" as NSString).size(withAttributes: [.font: Style.uiSmall]).width) + Style.s12 }
+    }
 
     override func draw(_ dirty: NSRect) {
         let p = pal, f = Style.uiSmall, mid = bounds.midY
@@ -26,20 +84,24 @@ final class StatusBar: StyledView {
         }
         var r = bounds.width - Style.s12
         trustRect = .zero
-        for (s, c) in [(info.lsp, p.muted), (info.lang, p.muted), ("\(info.line):\(info.col)", p.text)] where !s.isEmpty {
-            if s == Self.restricted { // warning colored, clickable
-                let label = "Restricted Mode - Trust", font = NSFont.systemFont(ofSize: 12, weight: .semibold)
-                let w = Style.text(label, x: r, midY: mid, font: font, color: p.warn, right: true)
-                trustRect = NSRect(x: r - w - 6, y: 0, width: w + 12, height: bounds.height)
-                r -= w + Style.s16
-            } else {
-                r -= Style.text(s, x: r, midY: mid, font: f, color: c, right: true) + Style.s16
-            }
+        lspRect = .zero
+        for it in fitted(items(p), left: x).reversed() {
+            let w = Style.text(it.text, x: r, midY: mid, font: it.font, color: it.color, right: true)
+            if let icon = it.icon { icon.draw(in: NSRect(x: r - w - 15, y: mid - 6, width: 12, height: 12)) }
+            let full = w + (it.icon == nil ? 0 : 16)
+            if it.menu { lspRect = lspRect.union(NSRect(x: r - full - 6, y: 0, width: full + 12, height: bounds.height)) }
+            if it.trust { trustRect = NSRect(x: r - full - 6, y: 0, width: full + 12, height: bounds.height) }
+            r -= full + Style.s16
         }
     }
 
-    override func resetCursorRects() { if !trustRect.isEmpty { addCursorRect(trustRect, cursor: .pointingHand) } }
+    override func resetCursorRects() {
+        for r in [trustRect, lspRect] where !r.isEmpty { addCursorRect(r, cursor: .pointingHand) }
+    }
     override func mouseDown(with e: NSEvent) {
-        if trustRect.contains(convert(e.locationInWindow, from: nil)) { onTrust() } else { super.mouseDown(with: e) }
+        let p = convert(e.locationInWindow, from: nil)
+        if trustRect.contains(p) { onTrust() }
+        else if lspRect.contains(p), let m = lspMenu() { m.popUp(positioning: nil, at: NSPoint(x: lspRect.minX, y: 0), in: self) }
+        else { super.mouseDown(with: e) }
     }
 }
