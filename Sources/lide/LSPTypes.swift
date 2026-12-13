@@ -400,6 +400,16 @@ func lspSelfTest() {
     precondition(shellPath() == ["/a", "/b"], "LIDE_LSP_PATH overrides the search path")
     securitySelfTest()
     if let saved { setenv("LIDE_LSP_PATH", saved, 1) } else { unsetenv("LIDE_LSP_PATH") }
+
+    // a root and its files reach the server in one form, however each URL was spelled (/tmp is a link to /private/tmp)
+    let tmpRoot = URL(fileURLWithPath: "/tmp/lide-uri-\(getpid())")
+    try? FileManager.default.createDirectory(at: tmpRoot.appendingPathComponent("a"), withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: tmpRoot) }
+    let viaTmp = URL(fileURLWithPath: tmpRoot.path, isDirectory: true), viaPrivate = URL(fileURLWithPath: "/private" + tmpRoot.path, isDirectory: true)
+    precondition(lspURI(viaTmp) == lspURI(viaPrivate) && lspURI(viaTmp) == "file:///private\(tmpRoot.path)/", "root: \(lspURI(viaTmp))")
+    precondition(lspURI(viaTmp.standardizedFileURL) == lspURI(viaTmp), "standardizing (drops /private) changes nothing")
+    let unsaved = viaPrivate.appendingPathComponent("a/new.go")
+    precondition(lspURI(unsaved) == lspURI(viaTmp) + "a/new.go", "a file not on disk yet sits under its root: \(lspURI(unsaved))")
 }
 
 // MARK: trust (restricted mode)

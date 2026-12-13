@@ -180,6 +180,14 @@ final class LSPHub {
     }
 }
 
+/// The URI a server sees for a file or folder: symlinks resolved all the way (/tmp -> /private/tmp), so a root and
+/// the files under it always agree. Foundation's standardizing drops "/private", and gopls then puts the file outside its workspace.
+func lspURI(_ url: URL) -> String {
+    func real(_ p: String) -> String? { realpath(p, nil).map { defer { free($0) }; return String(cString: $0) } }
+    let path = real(url.path) ?? real(url.deletingLastPathComponent().path).map { $0 + "/" + url.lastPathComponent } ?? url.path // a file not saved yet: its folder
+    return URL(fileURLWithPath: path, isDirectory: url.hasDirectoryPath).absoluteString
+}
+
 /// LIDE_LSP_PATH, when set, is the whole search path: no login shell, no extra directories.
 func shellPath() -> [String] {
     if let o = ProcessInfo.processInfo.environment["LIDE_LSP_PATH"] { return o.split(separator: ":").map(String.init) }
@@ -287,8 +295,8 @@ final class LSPClient {
                           "modifier", "comment", "string", "number", "regexp", "operator", "decorator"]
         let params: [String: Any] = [
             "processId": Int(getpid()),
-            "rootUri": root.absoluteString,
-            "workspaceFolders": [["uri": root.absoluteString, "name": root.lastPathComponent]],
+            "rootUri": lspURI(root),
+            "workspaceFolders": [["uri": lspURI(root), "name": root.lastPathComponent]],
             "initializationOptions": options.merging(["semanticTokens": true]) { a, _ in a },
             "capabilities": [
                 "general": ["positionEncodings": ["utf-16"]],
@@ -401,7 +409,7 @@ final class LSPClient {
     func openDoc(url: URL, langId: String, text: NSString, version: Int, snapshot: @escaping () -> NSString?, doc: Doc? = nil) {
         whenReady { [weak self] in
             guard let self else { return }
-            let uri = url.absoluteString
+            let uri = lspURI(url)
             self.open[uri] = OpenDoc(langId: langId, text: snapshot, doc: doc)
             self.editSeq[uri] = 0
             self.wq.async {
@@ -418,7 +426,7 @@ final class LSPClient {
     func edit(url: URL, editedRange: NSRange, delta: Int, text: String, version: Int) {
         whenReady { [weak self] in
             guard let self else { return }
-            let uri = url.absoluteString
+            let uri = lspURI(url)
             guard self.open[uri] != nil else { return }
             self.editSeq[uri, default: 0] += 1
             let kind = self.syncKind
@@ -467,7 +475,7 @@ final class LSPClient {
     func close(_ d: Doc) { close(url: d.url) }
 
     func close(url: URL) {
-        let uri = url.absoluteString
+        let uri = lspURI(url)
         whenReady { [weak self] in
             guard let self else { return }
             self.open[uri] = nil
@@ -487,7 +495,7 @@ final class LSPClient {
         guard !legend.isEmpty else { return }
         let v = d.version
         let length = (d.textView.string as NSString).length
-        var params: [String: Any] = ["textDocument": ["uri": d.url.absoluteString]]
+        var params: [String: Any] = ["textDocument": ["uri": lspURI(d.url)]]
         var method = "textDocument/semanticTokens/full"
         var covers = NSRange(location: 0, length: length)
         if rangeTokens && length > 90_000 {
@@ -593,7 +601,7 @@ final class LSPClient {
                                 decode: @escaping (Any?) -> T, done: @escaping (T) -> Void) {
         whenReady { [weak self] in
             guard let self else { return }
-            let uri = url.absoluteString
+            let uri = lspURI(url)
             guard self.open[uri] != nil else { return }
             if let old = self.latest[kind] { self.cancel(old) }
             let seq = self.editSeq[uri] ?? 0
