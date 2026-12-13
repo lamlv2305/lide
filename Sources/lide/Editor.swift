@@ -48,6 +48,7 @@ final class Doc: NSObject, NSTextStorageDelegate {
     var expectedLines = 0 // streamed files: line count guessed from the first chunk, so the gutter is wide enough at once
     var readOnlyReason: String? // not valid UTF-8, read error, over the size cap: shown, never edited or saved
     var onDisk: DiskStamp? // size and mtime when the file was opened (or last saved): save asks if the disk moved on
+    var diskAsked: DiskStamp? // a change on disk the user chose to ignore: not asked again
     let syntax = SyntaxState()
     var diagCounts = (errors: 0, warnings: 0) // from the last diagnostics the server published
     /// Tests and benches: called with every edit exactly like the LSP client is (range in new text, length change, new text of the range).
@@ -421,6 +422,8 @@ final class EditorArea: NSObject, NSTextViewDelegate {
     var onShowServers: () -> Void = {} // Settings, Language Servers page
     private(set) var current: Doc?
     let ui = EditorUIState() // find, hover and completion state (EditorUI.swift)
+    let watcher = DiskWatcher() // reloads files other programs change (Session.swift)
+    var onTabs: () -> Void = {} // tabs opened, closed or switched: the session is saved
     var findHeight: NSLayoutConstraint!
 
     override init() {
@@ -449,20 +452,22 @@ final class EditorArea: NSObject, NSTextViewDelegate {
         wireUI()
     }
 
-    func open(_ url: URL) {
-        if let d = docs.first(where: { $0.url == url }) { show(d); return }
+    /// show: false opens the tab without switching to it (session restore).
+    @discardableResult
+    func open(_ url: URL, show: Bool = true) -> Doc? {
+        if let d = docs.first(where: { $0.url == url }) { if show { self.show(d) }; return d }
         let t0 = Date()
         let opened = DiskWrite.openRegular(url)
         guard case .success(let (fh, stamp)) = opened else {
             if case .failure(let err) = opened { alert(err.message(url.lastPathComponent)) }
-            return
+            return nil
         }
         let size = stamp.size
         // first chunk now (the rest streams in). Plain reads, not mmap: a file that changes while loading cannot crash us.
         let head: Data
         do { head = try fh.read(upToCount: Doc.firstChunk) ?? Data() } catch {
             alert("Can't read \(url.lastPathComponent): \(error.localizedDescription)")
-            return
+            return nil
         }
         let whole = head.count < Doc.firstChunk
         let firstEnd = whole ? head.count : Doc.cutEnd(head)
@@ -494,8 +499,9 @@ final class EditorArea: NSObject, NSTextViewDelegate {
             }
         }
         docs.append(d)
+        watchDisk()
         let t2 = Date()
-        show(d)
+        if show { self.show(d) } else { updateTabs() }
         trace("  show", since: t2)
         if !whole { d.quickSyntax() } // colors for the first screen now; the full parse comes when the load is done
         paint(d)
@@ -505,6 +511,7 @@ final class EditorArea: NSObject, NSTextViewDelegate {
         } else {
             d.stream(fh, carry: Data(head.suffix(from: head.startIndex + firstEnd)), readSoFar: head.count) { [weak self, weak d] in if let self, let d { self.finishLoad(d) } }
         }
+        return d
     }
 
     /// Everything that must not run on half a file: LSP open, git bars, the full paint.
@@ -588,6 +595,7 @@ final class EditorArea: NSObject, NSTextViewDelegate {
             let clip = d.scroll.contentView
             clip.scroll(to: NSPoint(x: -clip.contentInsets.left, y: clip.bounds.origin.y))
             d.scroll.reflectScrolledClipView(clip)
+            if d.textView.selectedRange().location > 0 { d.textView.scrollRangeToVisible(d.textView.selectedRange()) } // a restored caret
         }
         current = d
         d.textView.window?.makeFirstResponder(d.textView)
@@ -717,6 +725,7 @@ final class EditorArea: NSObject, NSTextViewDelegate {
             return TabItem(title: name, dirty: d.dirty, icon: Icons.icon(for: d.url, isDir: false, expanded: false))
         }
         tabBar.active = docs.firstIndex { $0 === current } ?? -1
+        onTabs()
     }
 
     enum CloseWhich: Int { case this, others, right, all }
@@ -808,6 +817,7 @@ final class EditorArea: NSObject, NSTextViewDelegate {
         if d === current { closePopups() }
         LSPHub.shared.closed(d)
         docs.remove(at: i)
+        watchDisk()
         if d === current {
             current = nil
             host.subviews.forEach { $0.removeFromSuperview() }

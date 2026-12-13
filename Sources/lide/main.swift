@@ -44,7 +44,7 @@ func alert(_ text: String) {
     a.runModal()
 }
 
-final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuItemValidation {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuItemValidation, NSMenuDelegate {
     var window: NSWindow!
     let tree = FileTree()
     let editor = EditorArea()
@@ -53,7 +53,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     let settings = SettingsWindow()
     let rootView = RootView()
     let palettes = PaletteHost()
-    var headless = false // --render: no frame autosave
+    var headless = false { didSet { if headless { sessionDefaults = nil } } } // --render: no frame autosave, no saved tabs or recent folders
+    var sessionDefaults: UserDefaults? = .standard // tabs per folder and recent folders; nil: not kept
     private var appearanceObs: NSKeyValueObservation?
 
     /// Window, panels and wiring. No ordering front, no activation: --render uses it too.
@@ -75,6 +76,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         window.contentView = rootView
         rootView.split.setPosition(260, ofDividerAt: 0)
         tree.onOpen = { [weak self] url in self?.editor.open(url) }
+        editor.onTabs = { [weak self] in self?.saveSession() }
         tree.git = git
         settings.onChange = { [weak self] in self?.editor.applyFont(); self?.tree.refresh() }
         settings.onFound = { [weak self] in // servers installed since launch
@@ -329,11 +331,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         window.title = url.lastPathComponent
         rootView.titleBar.project = url.lastPathComponent
         UserDefaults.standard.set(url.path, forKey: "lastRoot")
+        if search.root?.path != url.path { saveSession() } // the folder being left
+        noteRecent(url)
         git.root = url
         search.root = url
         if NSApp.isRunning { git.refresh() } // at launch this waits until the window is up
         LSPHub.shared.reset(root: url)
         editor.docs.forEach { LSPHub.shared.attach($0) }
+        if editor.docs.isEmpty { restoreSession(url) }
     }
 
     @objc func openFolder(_ sender: Any?) {
@@ -454,7 +459,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         return true
     }
 
-    func applicationDidBecomeActive(_ n: Notification) { git.refresh() }
+    func applicationDidBecomeActive(_ n: Notification) { git.refresh(); editor.checkAllDisk() }
 
     @objc func save(_ sender: Any?) { editor.saveCurrent() }
     @objc func closeTab(_ sender: Any?) { editor.closeCurrent() }
@@ -492,7 +497,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     func applicationShouldTerminate(_ s: NSApplication) -> NSApplication.TerminateReply {
         editor.confirmCloseAll() ? .terminateNow : .terminateCancel
     }
-    func applicationWillTerminate(_ n: Notification) { LSPHub.shared.shutdown() }
+    func applicationWillTerminate(_ n: Notification) { saveSession(); LSPHub.shared.shutdown() }
 
     func buildMenu() -> NSMenu {
         let main = NSMenu()
@@ -510,6 +515,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             main.addItem(holder)
         }
         let find = #selector(NSResponder.performTextFinderAction(_:))
+        let recent = NSMenuItem(title: "Open Recent", action: nil, keyEquivalent: "")
+        recent.submenu = NSMenu(title: "Open Recent")
+        recent.submenu?.delegate = self
         let up = String(UnicodeScalar(NSUpArrowFunctionKey)!), down = String(UnicodeScalar(NSDownArrowFunctionKey)!)
         sub("lide", [
             item("Settings…", #selector(showSettings(_:)), ","),
@@ -521,6 +529,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         sub("File", [
             item("Open File…", #selector(openFile(_:)), "o"),
             item("Open Folder…", #selector(openFolder(_:)), "o", [.command, .option]),
+            recent,
+            item("Open Recent Folder…", #selector(openRecentPalette(_:)), "r", .control),
             .separator(),
             item("Go to File…", #selector(goToFile(_:)), "p"),
             item("Go to Line…", #selector(goToLine(_:)), "g", .control),

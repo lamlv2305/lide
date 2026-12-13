@@ -1214,6 +1214,7 @@ func editorUISelfTest() {
     statusActionsSelfTest()
     openSelfTest()
     editCommandsSelfTest()
+    sessionSelfTest()
     scrollSelfTest()
     trustStatusSelfTest()
     print("editor ui selftest ok")
