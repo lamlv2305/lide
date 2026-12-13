@@ -7,6 +7,14 @@ extension Prefs {
         get { UserDefaults.standard.object(forKey: "autoClosePairs") as? Bool ?? true }
         set { UserDefaults.standard.set(newValue, forKey: "autoClosePairs") }
     }
+    static var trimTrailingWhitespace: Bool {
+        get { UserDefaults.standard.object(forKey: "trimTrailingWhitespace") as? Bool ?? false }
+        set { UserDefaults.standard.set(newValue, forKey: "trimTrailingWhitespace") }
+    }
+    static var insertFinalNewline: Bool {
+        get { UserDefaults.standard.object(forKey: "insertFinalNewline") as? Bool ?? false }
+        set { UserDefaults.standard.set(newValue, forKey: "insertFinalNewline") }
+    }
     static var formatOnSave: Bool {
         get { UserDefaults.standard.object(forKey: "formatOnSave") as? Bool ?? false }
         set { UserDefaults.standard.set(newValue, forKey: "formatOnSave") }
@@ -38,6 +46,24 @@ func mapOffset(_ o: Int, _ edits: [(NSRange, String)], before: Bool = false) -> 
 }
 
 enum LineEdit {
+    /// Save clean-up: spaces and tabs at line ends, and a line break at the end of a non-empty file.
+    static func cleanup(_ s: NSString, trim: Bool, finalNewline: Bool, eol: String) -> [(NSRange, String)] {
+        var edits: [(NSRange, String)] = []
+        if trim {
+            var i = 0
+            while i < s.length {
+                let line = s.lineRange(for: NSRange(location: i, length: 0))
+                let end = NSMaxRange(line) - (ending(s, line) as NSString).length
+                var j = end
+                while j > line.location, [9, 32].contains(s.character(at: j - 1)) { j -= 1 }
+                if j < end { edits.append((NSRange(location: j, length: end - j), "")) }
+                i = NSMaxRange(line)
+            }
+        }
+        if finalNewline, s.length > 0, ![10, 13].contains(s.character(at: s.length - 1)) { edits.append((NSRange(location: s.length, length: 0), eol)) }
+        return edits
+    }
+
     /// Whole lines under the selection. A selection that ends at a line start leaves that line out.
     static func lines(_ s: NSString, _ sel: NSRange) -> NSRange {
         var r = sel
@@ -383,4 +409,25 @@ func editCommandsSelfTest() {
     tv.setSelectedRange(NSRange(location: 0, length: 3))
     area.selectionChanged(d)
     precondition(tv.bracketPair.isEmpty, "no box with a selection")
+
+    // save clean-up: off by default; trims line ends (not markdown), adds a final line break, keeps CRLF
+    let wasTrim = UserDefaults.standard.object(forKey: "trimTrailingWhitespace"), wasNL = UserDefaults.standard.object(forKey: "insertFinalNewline")
+    defer {
+        for (k, v) in [("trimTrailingWhitespace", wasTrim), ("insertFinalNewline", wasNL)] { if let v { UserDefaults.standard.set(v, forKey: k) } else { UserDefaults.standard.removeObject(forKey: k) } }
+    }
+    UserDefaults.standard.removeObject(forKey: "trimTrailingWhitespace"); UserDefaults.standard.removeObject(forKey: "insertFinalNewline")
+    (d, tv) = open("t.go", "a \t\nb  ")
+    area.saveCurrent()
+    precondition(tv.string == "a \t\nb  ", "clean-up off by default")
+    Prefs.trimTrailingWhitespace = true; Prefs.insertFinalNewline = true
+    tv.setSelectedRange(NSRange(location: 7, length: 0))
+    area.saveCurrent()
+    precondition(tv.string == "a\nb\n" && (try? String(contentsOf: d.url, encoding: .utf8)) == "a\nb\n", "trimmed and final newline, saved: \(tv.string.debugDescription)")
+    precondition(tv.selectedRange().location == 3, "caret pulled back from trimmed spaces")
+    (d, tv) = open("t2.go", "a \r\nb")
+    area.saveCurrent()
+    precondition(tv.string == "a\r\nb\r\n", "CRLF kept: \(tv.string.debugDescription)")
+    (d, tv) = open("t.md", "line  \nnext")
+    area.saveCurrent()
+    precondition(tv.string == "line  \nnext\n", "markdown keeps trailing spaces")
 }

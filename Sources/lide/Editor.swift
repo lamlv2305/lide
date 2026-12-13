@@ -780,6 +780,14 @@ final class EditorArea: NSObject, NSTextViewDelegate {
     private func save(_ d: Doc) -> Bool {
         guard d.loaded else { alert("\(d.url.lastPathComponent) is still loading."); return false }
         if let why = d.readOnlyReason { alert("\(d.url.lastPathComponent) is read-only: \(why). Saving would change the file's bytes."); return false }
+        if !d.large { // trailing spaces are a line break in markdown: never trimmed there
+            let edits = LineEdit.cleanup(d.ns, trim: Prefs.trimTrailingWhitespace && d.lang != .md, finalNewline: Prefs.insertFinalNewline, eol: d.crlf ? "\r\n" : "\n")
+            let sel = d.textView.selectedRange()
+            if !edits.isEmpty, applyEdits(d.textView, edits) {
+                let a = mapOffset(sel.location, edits, before: true) // the final line break goes after a caret at the end
+                d.textView.setSelectedRange(NSRange(location: a, length: max(0, mapOffset(NSMaxRange(sel), edits, before: true) - a)))
+            }
+        }
         // write through a symlink to the real file, and never over a file that changed on disk since we read it, unless the user says so
         let target = d.url.resolvingSymlinksInPath()
         let now = DiskWrite.stamp(target.path)

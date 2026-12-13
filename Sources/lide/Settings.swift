@@ -196,6 +196,8 @@ final class SettingsWindow: NSObject, NSTableViewDataSource, NSTableViewDelegate
             row("Word Wrap", "Wrap long lines at the window edge instead of scrolling sideways.", toggle(Prefs.wordWrap, #selector(wrapChanged))),
             row("Auto Close Brackets", "Typing ( [ { or a quote adds the closing one.", toggle(Prefs.autoClosePairs, #selector(pairsChanged))),
             row("Format on Save", "Ask the language server to format the file when you save.", toggle(Prefs.formatOnSave, #selector(formatChanged))),
+            row("Trim Trailing Whitespace", "On save, remove spaces and tabs at line ends (not in Markdown).", toggle(Prefs.trimTrailingWhitespace, #selector(trimChanged))),
+            row("Insert Final Newline", "On save, end the file with a line break.", toggle(Prefs.insertFinalNewline, #selector(finalNewlineChanged))),
         ])
     }
 
@@ -285,6 +287,8 @@ final class SettingsWindow: NSObject, NSTableViewDataSource, NSTableViewDelegate
     @objc private func wrapChanged(_ s: NSSwitch) { apply { Prefs.wordWrap = s.state == .on } }
     @objc private func pairsChanged(_ s: NSSwitch) { Prefs.autoClosePairs = s.state == .on }
     @objc private func formatChanged(_ s: NSSwitch) { Prefs.formatOnSave = s.state == .on }
+    @objc private func trimChanged(_ s: NSSwitch) { Prefs.trimTrailingWhitespace = s.state == .on }
+    @objc private func finalNewlineChanged(_ s: NSSwitch) { Prefs.insertFinalNewline = s.state == .on }
     @objc private func spacesChanged(_ s: NSSwitch) { apply { Prefs.insertSpaces = s.state == .on } }
     @objc private func detectChanged(_ s: NSSwitch) { apply { Prefs.detectIndentation = s.state == .on } }
     @objc private func guidesChanged(_ s: NSSwitch) { apply { Prefs.indentGuides = s.state == .on } }
