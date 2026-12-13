@@ -559,7 +559,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             item("Move Line Down", #selector(EditorTextView.moveLineDown(_:)), down, .option),
             item("Duplicate Line Up", #selector(EditorTextView.duplicateLineUp(_:)), up, [.option, .shift]),
             item("Duplicate Line Down", #selector(EditorTextView.duplicateLineDown(_:)), down, [.option, .shift]),
+            item("Format Document", #selector(formatDocument(_:)), "f", [.option, .shift]),
         ])
+        func fkey(_ k: Int) -> String { String(UnicodeScalar(k)!) }
         let icons = NSMenuItem(title: "File Icons", action: nil, keyEquivalent: "")
         icons.submenu = NSMenu(title: "File Icons")
         for t in IconTheme.allCases {
@@ -577,6 +579,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             .separator(),
             item("Next Tab", #selector(nextTab(_:)), "}"),
             item("Previous Tab", #selector(prevTab(_:)), "{"),
+        ])
+        sub("Go", [
+            item("Go to Symbol in File…", #selector(goToSymbol(_:)), "o", [.command, .shift]),
+            item("Find References", #selector(findReferences(_:)), fkey(NSF12FunctionKey), .shift),
+            item("Rename Symbol…", #selector(renameSymbol(_:)), fkey(NSF2FunctionKey), []),
+            .separator(),
+            item("Problems", #selector(showProblems(_:)), "m", [.command, .shift]),
+            item("Next Problem", #selector(nextProblem(_:)), fkey(NSF8FunctionKey), []),
+            item("Previous Problem", #selector(previousProblem(_:)), fkey(NSF8FunctionKey), .shift),
         ])
         return main
     }

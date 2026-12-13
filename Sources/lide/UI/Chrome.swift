@@ -164,6 +164,17 @@ extension NSMenuItem {
     var keyHint: String {
         guard !keyEquivalent.isEmpty else { return "" }
         let m = keyEquivalentModifierMask
-        return (m.contains(.control) ? "⌃" : "") + (m.contains(.option) ? "⌥" : "") + (m.contains(.shift) ? "⇧" : "") + (m.contains(.command) ? "⌘" : "") + keyEquivalent.uppercased()
+        return (m.contains(.control) ? "⌃" : "") + (m.contains(.option) ? "⌥" : "") + (m.contains(.shift) ? "⇧" : "") + (m.contains(.command) ? "⌘" : "") + keyName
+    }
+
+    /// Arrows and F-keys are private-use characters in keyEquivalent: show them by name.
+    private var keyName: String {
+        guard let u = keyEquivalent.unicodeScalars.first?.value else { return "" }
+        switch Int(u) {
+        case NSUpArrowFunctionKey: return "↑"
+        case NSDownArrowFunctionKey: return "↓"
+        case NSF1FunctionKey...NSF35FunctionKey: return "F\(Int(u) - NSF1FunctionKey + 1)"
+        default: return keyEquivalent.uppercased()
+        }
     }
 }

@@ -19,6 +19,10 @@ struct LSPCompletionItem {
     var sortText: String
 }
 struct LSPCompletionList { var items: [LSPCompletionItem]; var isIncomplete: Bool }
+struct LSPTextEdit: Equatable { var range: LSPRange; var newText: String }
+struct LSPWorkspaceEdit { var changes: [(url: URL, edits: [LSPTextEdit])]; var fileOps: Int } // fileOps: creates, renames, deletes (not supported)
+struct LSPSymbol: Equatable { var name: String; var kind: Int; var range: LSPRange; var depth: Int } // range: the name (selectionRange)
+struct LSPSignature: Equatable { var label: String; var active: NSRange? } // active: the current parameter inside label
 
 // MARK: framing
 
@@ -208,6 +212,75 @@ enum LSPDecode {
     static func hover(_ v: Any?) -> String? {
         guard let s = markup((v as? [String: Any])?["contents"]), !s.isEmpty else { return nil }
         return s
+    }
+
+    static func textEdits(_ v: Any?) -> [LSPTextEdit] {
+        (v as? [[String: Any]] ?? []).compactMap { d in
+            guard let r = range(d["range"]), let t = d["newText"] as? String else { return nil }
+            return LSPTextEdit(range: r, newText: t)
+        }
+    }
+
+    /// WorkspaceEdit: documentChanges (text edits, file operations counted) or changes. nil: no edit (null or an error).
+    static func workspaceEdit(_ v: Any?) -> LSPWorkspaceEdit? {
+        guard let d = v as? [String: Any] else { return nil }
+        var out = LSPWorkspaceEdit(changes: [], fileOps: 0)
+        if let dc = d["documentChanges"] as? [[String: Any]] {
+            for c in dc {
+                if c["kind"] != nil { out.fileOps += 1; continue }
+                guard let s = (c["textDocument"] as? [String: Any])?["uri"] as? String, let u = URL(string: s) else { continue }
+                out.changes.append((u, textEdits(c["edits"])))
+            }
+        } else if let ch = d["changes"] as? [String: Any] {
+            for (s, e) in ch.sorted(by: { $0.key < $1.key }) { if let u = URL(string: s) { out.changes.append((u, textEdits(e))) } }
+        }
+        return out
+    }
+
+    /// DocumentSymbol tree (flattened, depth kept) or SymbolInformation list, in file order.
+    static func symbols(_ v: Any?) -> [LSPSymbol] {
+        var out: [LSPSymbol] = []
+        func walk(_ items: [[String: Any]], _ depth: Int) {
+            for d in items {
+                guard let name = d["name"] as? String else { continue }
+                let kind = d["kind"] as? Int ?? 0
+                if let r = range(d["selectionRange"]) ?? range(d["range"]) {
+                    out.append(LSPSymbol(name: name, kind: kind, range: r, depth: depth))
+                    walk(d["children"] as? [[String: Any]] ?? [], depth + 1)
+                } else if let r = range((d["location"] as? [String: Any])?["range"]) {
+                    out.append(LSPSymbol(name: name, kind: kind, range: r, depth: d["containerName"] is String ? 1 : 0))
+                }
+            }
+        }
+        walk(v as? [[String: Any]] ?? [], 0)
+        return out.sorted { ($0.range.start.line, $0.range.start.col) < ($1.range.start.line, $1.range.start.col) }
+    }
+
+    static func symbolKind(_ k: Int) -> String {
+        let names = ["file", "module", "namespace", "package", "class", "method", "property", "field", "constructor", "enum", "interface",
+                     "function", "variable", "constant", "string", "number", "boolean", "array", "object", "key", "null", "enum member",
+                     "struct", "event", "operator", "type parameter"]
+        return k >= 1 && k <= names.count ? names[k - 1] : ""
+    }
+
+    /// The active signature and the range of its active parameter in the label (string or [start, end] offsets).
+    static func signature(_ v: Any?) -> LSPSignature? {
+        guard let d = v as? [String: Any], let sigs = d["signatures"] as? [[String: Any]], !sigs.isEmpty else { return nil }
+        let si = min(max(d["activeSignature"] as? Int ?? 0, 0), sigs.count - 1)
+        let sig = sigs[si]
+        guard let label = sig["label"] as? String else { return nil }
+        let params = sig["parameters"] as? [[String: Any]] ?? []
+        let pi = sig["activeParameter"] as? Int ?? d["activeParameter"] as? Int ?? 0
+        var active: NSRange?
+        if pi >= 0, pi < params.count {
+            if let s = params[pi]["label"] as? String {
+                let r = (label as NSString).range(of: s)
+                if r.location != NSNotFound { active = r }
+            } else if let o = params[pi]["label"] as? [Int], o.count == 2, o[0] <= o[1], o[1] <= (label as NSString).length {
+                active = NSRange(location: o[0], length: o[1] - o[0])
+            }
+        }
+        return LSPSignature(label: label, active: active)
     }
 
     static let maxCompletions = 200

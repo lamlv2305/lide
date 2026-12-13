@@ -7,6 +7,7 @@ struct ListRow {
     var icon: NSImage? = nil
     var dot: NSColor? = nil  // completion kind color
     var matches: [Int] = []  // character offsets in title to emphasize
+    var tag = 0              // the caller's index: survives filtering and sorting
 }
 
 // Drawn list shared by the palette and the completion popup. Only visible rows are drawn.
@@ -101,7 +102,10 @@ final class PalettePanel: StyledView, NSTextFieldDelegate {
     required init?(coder: NSCoder) { fatalError() }
 
     func focus() { window?.makeFirstResponder(field) }
-    func reset(query: String = "") { field.stringValue = query; refilter() }
+    func reset(query: String = "", selectAll: Bool = false) {
+        field.stringValue = query; refilter()
+        if selectAll { field.currentEditor()?.selectAll(nil) } // typing replaces it
+    }
 
     private func refilter() {
         shown = filter(field.stringValue, items); list.rows = shown

@@ -62,6 +62,15 @@ final class HoverPopover: CardView {
         frame.size = size; needsLayout = true
     }
 
+    func set(attributed a: NSAttributedString) {
+        tv.textStorage?.setAttributedString(a)
+        tv.textContainer?.containerSize = NSSize(width: Self.maxWidth - 2 * Self.pad, height: .greatestFiniteMagnitude)
+        tv.layoutManager?.ensureLayout(for: tv.textContainer!)
+        let used = tv.layoutManager!.usedRect(for: tv.textContainer!).size
+        frame.size = NSSize(width: min(ceil(used.width) + 2 * Self.pad + 2, Self.maxWidth), height: min(ceil(used.height) + 2 * Self.pad, Self.maxHeight))
+        needsLayout = true
+    }
+
     override init(frame: NSRect) {
         super.init(frame: frame)
         tv.isEditable = false; tv.isSelectable = true; tv.drawsBackground = false

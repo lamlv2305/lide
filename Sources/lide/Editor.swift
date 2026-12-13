@@ -424,6 +424,7 @@ final class EditorArea: NSObject, NSTextViewDelegate {
     let ui = EditorUIState() // find, hover and completion state (EditorUI.swift)
     let watcher = DiskWatcher() // reloads files other programs change (Session.swift)
     var onTabs: () -> Void = {} // tabs opened, closed or switched: the session is saved
+    var problems: [URL: [LSPDiagnostic]] = [:] // every file's latest diagnostics, for the problems list
     var findHeight: NSLayoutConstraint!
 
     override init() {
@@ -794,7 +795,19 @@ final class EditorArea: NSObject, NSTextViewDelegate {
         }
     }
 
-    func saveCurrent() { if let c = current { save(c) } }
+    /// With format on save, formats first; a server that takes over 2 s does not hold the save.
+    func saveCurrent() {
+        guard let c = current else { return }
+        guard Prefs.formatOnSave, canFormat(c) else { save(c); return }
+        var saved = false
+        let once = { [weak self, weak c] in
+            guard !saved, let self, let c else { return }
+            saved = true
+            self.save(c)
+        }
+        formatDocument(c, then: once)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2, execute: once)
+    }
     func applyFont() { docs.forEach { $0.applyFont() }; emitStatus() } // tab size and indent shown in the status bar
     func closeCurrent() { if let c = current { close(c) } }
 

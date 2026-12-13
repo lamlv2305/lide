@@ -227,6 +227,7 @@ final class LSPClient {
     private var nextId = 0 // lock
     private var legend: [String] = []
     private var rangeTokens = false // server answers semanticTokens/range
+    private var caps: [String: Any] = [:] // capabilities from initialize
     private var ready = false
     private var queued: [() -> Void] = []
     private var open: [String: OpenDoc] = [:]
@@ -282,13 +283,18 @@ final class LSPClient {
             "initializationOptions": options.merging(["semanticTokens": true]) { a, _ in a },
             "capabilities": [
                 "general": ["positionEncodings": ["utf-16"]],
-                "workspace": ["configuration": true, "workspaceFolders": true],
+                "workspace": ["configuration": true, "workspaceFolders": true, "workspaceEdit": ["documentChanges": true]],
                 "textDocument": [
                     "synchronization": ["dynamicRegistration": false],
                     "publishDiagnostics": ["relatedInformation": false],
                     "definition": ["linkSupport": true],
                     "hover": ["contentFormat": ["markdown", "plaintext"]],
                     "completion": ["completionItem": ["snippetSupport": false, "documentationFormat": ["plaintext"]]],
+                    "references": [:],
+                    "rename": ["prepareSupport": false],
+                    "documentSymbol": ["hierarchicalDocumentSymbolSupport": true],
+                    "formatting": [:],
+                    "signatureHelp": ["signatureInformation": ["documentationFormat": ["plaintext"], "parameterInformation": ["labelOffsetSupport": true]]],
                     "semanticTokens": [
                         "dynamicRegistration": false,
                         "requests": ["full": true, "range": true],
@@ -310,6 +316,7 @@ final class LSPClient {
             }
             self.failure = nil
             let caps = res["capabilities"] as? [String: Any]
+            self.caps = caps ?? [:]
             self.version = ((res["serverInfo"] as? [String: Any])?["version"] as? String).flatMap(shortVersion)
             let provider = caps?["semanticTokensProvider"] as? [String: Any]
             self.legend = (provider?["legend"] as? [String: Any])?["tokenTypes"] as? [String] ?? []
@@ -504,15 +511,47 @@ final class LSPClient {
         docRequest("completion", "textDocument/completion", url, line, col, extra: ["context": ctx], decode: LSPDecode.completion, done: done)
     }
 
+    func references(url: URL, line: Int, col: Int, done: @escaping ([LSPLocation]) -> Void) {
+        docRequest("references", "textDocument/references", url, line, col, extra: ["context": ["includeDeclaration": true]], decode: LSPDecode.locations, done: done)
+    }
+
+    /// nil edit: the server refused (error says why) or had nothing to change.
+    func rename(url: URL, line: Int, col: Int, to name: String, done: @escaping (LSPWorkspaceEdit?, _ error: String?) -> Void) {
+        lastError = nil
+        docRequest("rename", "textDocument/rename", url, line, col, extra: ["newName": name], decode: LSPDecode.workspaceEdit) { [weak self] e in done(e, self?.lastError) }
+    }
+
+    func symbols(url: URL, done: @escaping ([LSPSymbol]) -> Void) {
+        fileRequest("symbols", "textDocument/documentSymbol", url, decode: LSPDecode.symbols, done: done)
+    }
+
+    func formatting(url: URL, tabSize: Int, spaces: Bool, done: @escaping ([LSPTextEdit]) -> Void) {
+        fileRequest("formatting", "textDocument/formatting", url, extra: ["options": ["tabSize": tabSize, "insertSpaces": spaces]], decode: LSPDecode.textEdits, done: done)
+    }
+
+    func signatureHelp(url: URL, line: Int, col: Int, done: @escaping (LSPSignature?) -> Void) {
+        docRequest("signature", "textDocument/signatureHelp", url, line, col, decode: LSPDecode.signature, done: done)
+    }
+
+    /// A capability the server announced in initialize (true or an options object).
+    func supports(_ key: String) -> Bool { caps[key] as? Bool ?? (caps[key] is [String: Any]) }
+    var signatureTriggers: [String] { (caps["signatureHelpProvider"] as? [String: Any])?["triggerCharacters"] as? [String] ?? ["(", ","] }
+
     private func docRequest<T>(_ kind: String, _ method: String, _ url: URL, _ line: Int, _ col: Int, extra: [String: Any] = [:],
                                decode: @escaping (Any?) -> T, done: @escaping (T) -> Void) {
+        fileRequest(kind, method, url, extra: extra.merging(["position": ["line": line, "character": col]]) { a, _ in a }, decode: decode, done: done)
+    }
+
+    /// An older request of the same kind is cancelled; an answer after a newer edit is dropped.
+    private func fileRequest<T>(_ kind: String, _ method: String, _ url: URL, extra: [String: Any] = [:],
+                                decode: @escaping (Any?) -> T, done: @escaping (T) -> Void) {
         whenReady { [weak self] in
             guard let self else { return }
             let uri = url.absoluteString
             guard self.open[uri] != nil else { return }
             if let old = self.latest[kind] { self.cancel(old) }
             let seq = self.editSeq[uri] ?? 0
-            var params: [String: Any] = ["textDocument": ["uri": uri], "position": ["line": line, "character": col]]
+            var params: [String: Any] = ["textDocument": ["uri": uri]]
             params.merge(extra) { a, _ in a }
             var mine = 0
             mine = self.request(method, params, decode: decode) { [weak self] r in

@@ -30,6 +30,10 @@ final class EditorUIState {
     var hoverTimer: Timer?
     var hoverToken = 0
     var hoverText: String? // what the popover shows (tests)
+    // signature help
+    var sig: HoverPopover?
+    var sigToken = 0
+    var sigText: String? // the label shown (tests)
     // completion
     var list: CompletionList?
     var items: [LSPCompletionItem] = []
@@ -229,7 +233,7 @@ extension EditorArea {
         }
     }
 
-    private func sameFile(_ a: URL, _ b: URL) -> Bool { a == b || a.resolvingSymlinksInPath().path == b.resolvingSymlinksInPath().path }
+    func sameFile(_ a: URL, _ b: URL) -> Bool { a == b || a.resolvingSymlinksInPath().path == b.resolvingSymlinksInPath().path }
 
     func whenLoaded(_ d: Doc, _ tries: Int = 300, _ f: @escaping () -> Void) {
         if d.loaded { f() } else if tries > 0 { DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) { [weak self] in self?.whenLoaded(d, tries - 1, f) } }
@@ -465,6 +469,7 @@ extension EditorArea {
         (d.textView as? EditorTextView)?.updateBracketMatch()
         guard d === current else { return }
         emitStatus()
+        if ui.sig != nil { requestSignature(d) } // closes once the caret leaves the call
         if ui.list != nil { refilterCompletion(d) }
     }
 
@@ -477,6 +482,7 @@ extension EditorArea {
             if caret > 0, d.ns.character(at: caret - 1) == 46 { triggerCompletion(trigger: ".") }
             else if caret > 1, d.lang == .rust, d.ns.character(at: caret - 1) == 58, d.ns.character(at: caret - 2) == 58 { triggerCompletion(trigger: ":") }
         }
+        if NSApp?.currentEvent?.type == .keyDown, !d.large { signatureAfterEdit(d) }
         if !findBar.isHidden {
             ui.findWork?.cancel()
             let w = DispatchWorkItem { [weak self] in self?.runFind() }
@@ -485,11 +491,12 @@ extension EditorArea {
         }
     }
 
-    func closePopups() { closeHover(); closeCompletion() }
+    func closePopups() { closeHover(); closeCompletion(); closeSignature() }
 
     // MARK: diagnostics
 
     private func diagnostics(_ url: URL, _ list: [LSPDiagnostic]) {
+        problems[url] = list.isEmpty ? nil : list
         guard let d = docs.first(where: { sameFile($0.url, url) }) else { return }
         applyDiagnostics(d, list)
         if d === current { emitStatus() }
@@ -737,7 +744,7 @@ extension EditorArea {
         }
     }
 
-    private func jump(to loc: LSPLocation) {
+    func jump(to loc: LSPLocation) {
         if let d = docs.first(where: { sameFile($0.url, loc.url) }) { show(d) } else { open(loc.url) }
         guard let d = docs.first(where: { sameFile($0.url, loc.url) }) else { return }
         whenLoaded(d) { [weak d] in
@@ -774,7 +781,7 @@ extension EditorArea {
         if let c = d.lsp { c.hover(url: d.url, line: p["line"] ?? 0, col: p["character"] ?? 0) { finish($0) } } else { finish(nil) }
     }
 
-    private func presentHover(_ text: String, at i: Int, _ d: Doc) {
+    func presentHover(_ text: String, at i: Int, _ d: Doc) {
         let pop = HoverPopover(frame: .zero)
         pop.set(text)
         place(pop, below: d.caretRect(i), in: d)
@@ -887,6 +894,7 @@ extension EditorArea {
             if opt { triggerCompletion(); return true }
             if ui.list != nil { closeCompletion(); return true }
             if ui.hover != nil { closeHover(); return true }
+            if ui.sig != nil { closeSignature(); return true }
             if !findBar.isHidden { closeFind(); return true }
             return false
         case 49 where ctrl && !cmd: triggerCompletion(); return true
@@ -1042,7 +1050,7 @@ func runUICheck(path: String) -> Int32 {
     let base = ns.length
     type(plan.helper)
     let declName = ns.range(of: plan.name, range: NSRange(location: base, length: ns.length - base))
-    let use = ns.range(of: plan.name + "()", options: .backwards)
+    var use = ns.range(of: plan.name + "()", options: .backwards)
     _ = wait(1.5) { false } // let the server see the helper before the error
     let badAt = ns.length
     type(plan.bad)
@@ -1079,6 +1087,47 @@ func runUICheck(path: String) -> Int32 {
     report("hover", hovered && !(area.ui.hoverText ?? "").isEmpty, hovered ? area.ui.hoverText!.prefix(60).replacingOccurrences(of: "\n", with: " ") : "no popover in 30 s")
     area.closeHover()
 
+    // symbols, references, signature help, formatting
+    func ask<T>(_ what: String, _ capability: String, _ send: (LSPClient, @escaping (T) -> Void) -> Void, check: (T) -> (Bool, String)) {
+        guard let c = d.lsp, c.supports(capability) else { print("\(what): SKIPPED (server has no \(capability))"); return }
+        var got: T?
+        send(c) { got = $0 }
+        guard wait(30, { got != nil }), let g = got else { report(what, false, "no answer in 30 s"); return }
+        let (ok, detail) = check(g)
+        report(what, ok, detail)
+    }
+    ask("symbols", "documentSymbolProvider", { c, done in c.symbols(url: d.url, done: done) }) { (syms: [LSPSymbol]) in
+        (syms.contains { $0.name.contains(plan.name) }, "\(syms.count) symbols, has \(plan.name): \(syms.contains { $0.name.contains(plan.name) })")
+    }
+    let decl = d.position(declName.location + 1)
+    ask("references", "referencesProvider", { c, done in c.references(url: d.url, line: decl["line"]!, col: decl["character"]!, done: done) }) { (locs: [LSPLocation]) in
+        (locs.count >= 2, "\(locs.count) locations of \(plan.name)")
+    }
+    if d.lsp?.supports("signatureHelpProvider") == true {
+        let call = d.ns.range(of: plan.name + "()", options: .backwards)
+        tv.setSelectedRange(NSRange(location: call.location + (plan.name as NSString).length + 1, length: 0))
+        area.requestSignature(d)
+        let shown = wait(30) { area.ui.sigText != nil }
+        report("signature", shown && area.ui.sigText!.contains(plan.name), shown ? area.ui.sigText! : "no hint in 30 s")
+        area.closeSignature()
+    } else { print("signature: SKIPPED (server has no signatureHelpProvider)") }
+    let fmt: (bad: String, good: String)? = switch d.lang {
+    case .go: ("\nfunc  lideFmt( ) {}\n", "func lideFmt() {}")
+    case .rust: ("\nfn  lide_fmt( ) {}\n", "fn lide_fmt() {}")
+    case .ts, .tsx, .js, .jsx: ("\nfunction  lideFmt( ) {}\n", "function lideFmt() {") // tsserver writes { } for empty braces
+    default: nil
+    }
+    if let fmt, area.canFormat(d) {
+        type(fmt.bad)
+        _ = wait(1) { false }
+        var formatted = false
+        area.formatDocument(d) { formatted = true }
+        let ok = wait(30) { formatted } && (d.ns as String).contains(fmt.good)
+        report("format", ok, ok ? "'\(fmt.bad.trimmingCharacters(in: .newlines))' -> '\(fmt.good)'" : "formatted: \(formatted), text has '\(fmt.good)': \((d.ns as String).contains(fmt.good))")
+    } else { print("format: SKIPPED (server has no documentFormattingProvider)") }
+
+    use = ns.range(of: plan.name + "()", options: .backwards) // formatting may have moved it
+
     // completion inside the name of the use; Esc closes it; Tab on a typed prefix inserts the name
     tv.setSelectedRange(NSRange(location: use.location + (plan.name as NSString).length - 3, length: 0))
     area.triggerCompletion()
@@ -1114,6 +1163,17 @@ func runUICheck(path: String) -> Int32 {
     _ = wait(10) { n >= 0 }
     report("replace", n >= 2 && (d.ns as String) == want, "\(n) replaced, text matches a plain replace: \((d.ns as String) == want)")
     area.closeFind()
+
+    // rename the (replaced) name everywhere through the server
+    if let c = d.lsp, c.supports("renameProvider") {
+        let old = plan.name + "R", new = plan.name + "Q"
+        let at = d.position(d.ns.range(of: old).location + 1)
+        var reply: (LSPWorkspaceEdit?, String?)?
+        c.rename(url: d.url, line: at["line"]!, col: at["character"]!, to: new) { reply = ($0, $1) }
+        if wait(30, { reply != nil }) { area.applyRename(reply!.0, error: reply!.1) }
+        let text = d.ns as String
+        report("rename", reply != nil && !text.contains(old) && text.contains(new), reply == nil ? "no answer in 30 s" : "\(old) left: \(text.contains(old)), \(new) in text: \(text.contains(new)) \(reply!.1 ?? "")")
+    } else { print("rename: SKIPPED (server has no renameProvider)") }
 
     // status bar menu: says where the server binary is; Restart gives a new process that gets ready again
     let titles = area.lspMenu().items.map(\.title)
@@ -1215,6 +1275,7 @@ func editorUISelfTest() {
     openSelfTest()
     editCommandsSelfTest()
     sessionSelfTest()
+    lspFeaturesSelfTest()
     scrollSelfTest()
     trustStatusSelfTest()
     print("editor ui selftest ok")
