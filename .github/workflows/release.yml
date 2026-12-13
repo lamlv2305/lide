@@ -32,7 +32,7 @@ jobs:
             awk '/Call graph/,/Total number/' hang.txt | grep -A60 main-thread | sed 's/\[0x[0-9a-f]*\]//' | cut -c1-160
             exit 1
           fi
-          wait $pid
+          wait $pid || { swift build && .build/debug/lide --selftest; exit 1; } # a release build traps silently: the debug build says which check failed
 
       - name: Build the app (Apple silicon + Intel)
         run: |
