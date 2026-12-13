@@ -173,6 +173,8 @@ extension NSMenuItem {
         switch Int(u) {
         case NSUpArrowFunctionKey: return "↑"
         case NSDownArrowFunctionKey: return "↓"
+        case NSLeftArrowFunctionKey: return "←"
+        case NSRightArrowFunctionKey: return "→"
         case NSF1FunctionKey...NSF35FunctionKey: return "F\(Int(u) - NSF1FunctionKey + 1)"
         default: return keyEquivalent.uppercased()
         }

@@ -224,6 +224,7 @@ extension EditorTextView {
     }
 
     override func deleteBackward(_ sender: Any?) {
+        if multi { deleteAtEach(forward: false); return }
         let sel = selectedRange()
         if Prefs.autoClosePairs, doc != nil, selectedRanges.count == 1, sel.length == 0, Pairs.emptyPair(textStorage!.mutableString, sel.location) {
             insertText("", replacementRange: NSRange(location: sel.location - 1, length: 2))

@@ -519,6 +519,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         recent.submenu = NSMenu(title: "Open Recent")
         recent.submenu?.delegate = self
         let up = String(UnicodeScalar(NSUpArrowFunctionKey)!), down = String(UnicodeScalar(NSDownArrowFunctionKey)!)
+        let left = String(UnicodeScalar(NSLeftArrowFunctionKey)!), right = String(UnicodeScalar(NSRightArrowFunctionKey)!)
         sub("lide", [
             item("Settings…", #selector(showSettings(_:)), ","),
             .separator(),
@@ -560,6 +561,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             item("Duplicate Line Up", #selector(EditorTextView.duplicateLineUp(_:)), up, [.option, .shift]),
             item("Duplicate Line Down", #selector(EditorTextView.duplicateLineDown(_:)), down, [.option, .shift]),
             item("Format Document", #selector(formatDocument(_:)), "f", [.option, .shift]),
+            .separator(),
+            item("Add Next Occurrence", #selector(EditorTextView.addNextOccurrence(_:)), "d"),
+            item("Select All Occurrences", #selector(EditorTextView.selectAllOccurrences(_:)), "l", [.command, .shift]),
+            item("Expand Selection", #selector(EditorTextView.expandSelection(_:)), right, [.control, .shift, .command]),
+            item("Shrink Selection", #selector(EditorTextView.shrinkSelection(_:)), left, [.control, .shift, .command]),
         ])
         func fkey(_ k: Int) -> String { String(UnicodeScalar(k)!) }
         let icons = NSMenuItem(title: "File Icons", action: nil, keyEquivalent: "")

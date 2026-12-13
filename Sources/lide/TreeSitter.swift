@@ -140,6 +140,7 @@ final class TSDoc {
     private let parser: OpaquePointer
     private let cursor: OpaquePointer
     private var tree: OpaquePointer?
+    var treeRef: OpaquePointer? { tree } // for node walks on main (Selection.swift)
     private let reader: Reader
     private var starts: [Int] = [0] // UTF-16 line starts of the current text, for TSPoint rows
     private let query: Query?

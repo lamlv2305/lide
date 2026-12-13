@@ -144,6 +144,10 @@ final class EditorTextView: NSTextView {
     var onHover: ((Int?) -> Void)? // character under the pointer, nil when none
     private var hoverArea: NSTrackingArea?
     var bracketPair: [Int] = [] // the bracket at the caret and its partner, boxed
+    var lastAdded: NSRange? // the selection Cmd-D added last: the next search starts after it
+    var expandStack: [NSRange] = [], expandedTo: NSRange? // expand selection history, for shrink
+    var extraCarets: [Int] = [] // carets after the first when several are empty (NSTextView can't hold them)
+    var settingCarets = false
 
     /// VS Code dark: editorIndentGuide.background; on a light editor the same line in black.
     var guideColor: NSColor { Style.pal(effectiveAppearance).dark ? NSColor(white: 1, alpha: 0.1) : NSColor(white: 0, alpha: 0.1) }
@@ -170,6 +174,10 @@ final class EditorTextView: NSTextView {
 
     override func insertText(_ string: Any, replacementRange: NSRange) {
         guard let d = doc else { return super.insertText(string, replacementRange: replacementRange) }
+        if multi, replacementRange.location == NSNotFound, !hasMarkedText() { // NSTextView would type into the first selection only
+            if let s = string as? String { insertAtEach([s]); return }
+            if let a = string as? NSAttributedString { insertAtEach([a.string]); return }
+        }
         if let s = string as? String, typePair(s, replacementRange: replacementRange) { return }
         if let s = string as? String { super.insertText(Self.lineEndings(s, crlf: d.crlf), replacementRange: replacementRange) }
         else if let a = string as? NSAttributedString { super.insertText(Self.lineEndings(a.string, crlf: d.crlf), replacementRange: replacementRange) }
@@ -179,6 +187,11 @@ final class EditorTextView: NSTextView {
     /// Paste and drop: plain text through insertText, so it gets the line endings and one undo step.
     override func readSelection(from pboard: NSPasteboard, type: NSPasteboard.PasteboardType) -> Bool {
         guard doc != nil, type == .string, let s = pboard.string(forType: .string) else { return super.readSelection(from: pboard, type: type) }
+        if multi { // one line per selection when the counts match, else the whole text at each
+            let lines = s.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
+            insertAtEach(lines.count == ranges.count ? lines : [s])
+            return true
+        }
         insertText(s, replacementRange: selectedRange())
         return true
     }

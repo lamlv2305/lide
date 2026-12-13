@@ -706,6 +706,13 @@ final class EditorArea: NSObject, NSTextViewDelegate {
         }
         guard sel == #selector(NSResponder.insertNewline(_:)) else { return false }
         let s = tv.textStorage!.mutableString
+        if let et = tv as? EditorTextView, et.multi { // each new line keeps the indent of its own line
+            et.insertAtEach(et.ranges.map { r in
+                let line = s.lineRange(for: NSRange(location: r.location, length: 0))
+                return "\n" + String(s.substring(with: NSRange(location: line.location, length: r.location - line.location)).prefix { $0 == " " || $0 == "\t" })
+            })
+            return true
+        }
         let r = tv.selectedRange()
         let line = s.lineRange(for: NSRange(location: r.location, length: 0))
         let head = s.substring(with: NSRange(location: line.location, length: r.location - line.location))
