@@ -70,4 +70,5 @@ Spec: spec.md. Brief: context.md. Size L, run as 3 batches, every merge leaves a
 Status: DONE except Done check 9 (live screenshot needs Screen Recording permission; human to look once)
 - [x] 2026-12-13: zero-length regex replace (^ -> "> "), large-file Find Next no longer matches ^ at the window cut; build/lide.app rebuilt
 - [x] 2026-12-13: merged main 4755920 (ported onto branch): sidebar Settings with indent rows + Language Servers page, word wrap, yaml-language-server, Tab/Shift-Tab block indent, gutter clip
-Open items: Rust/TS LSP unverified (servers not installed); Replace All ~0.5 s on thousands of matches (accepted); save drops owner/ACL/xattr (accepted).
+- [x] 2026-12-13: Rust/TS LSP verified end to end; flaky find-bar font crash fixed; CRLF kept on Enter/paste; clickable status bar; 100 MB streaming stalls 3-6 ms (gutter sized at open)
+Open items: Replace All ~0.5 s on thousands of matches (accepted); save drops owner/ACL/xattr (accepted); TypeScript 7 native LSP (tsc --lsp) not supported; live window, Settings and status bar menus not yet seen by a human.

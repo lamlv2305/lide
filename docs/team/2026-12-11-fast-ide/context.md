@@ -77,7 +77,7 @@ Layout: unified title bar (traffic lights inside, project name + git branch), le
 ## Commands
 - Build: `swift build 2>&1 | tail -30` (release: `swift build -c release`).
 - Tests: `.build/debug/lide --selftest` -> prints "selftest ok" (precondition crash = fail). Add new checks to selfTest or a function it calls.
-- LSP: `.build/debug/lide --lsp-check <file.go>` (needs gopls on PATH; here ~/go/bin/gopls). rust-analyzer / typescript-language-server NOT installed; do not install.
+- LSP: `.build/debug/lide --lsp-check <file.go>` (needs gopls on PATH; here ~/go/bin/gopls). rust-analyzer and typescript-language-server installed 2026-12-13 (user asked). Global typescript is 7.x (no tsserver.js): TS checks need a project with its own typescript in node_modules. --ui-check/--lsp-check pass for .go .rs .ts.
 - Benches (after t1): `.build/release/lide --bench-open <file>`, `--bench-edit <file>`. Fixtures: `scripts/gen-fixtures.sh <dir>`; put fixtures in a scratch dir, never in the repo.
 - App bundle: `./make-app.sh`.
 
