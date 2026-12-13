@@ -293,6 +293,32 @@ extension EditorArea {
 
     func sameFile(_ a: URL, _ b: URL) -> Bool { a == b || a.resolvingSymlinksInPath().path == b.resolvingSymlinksInPath().path }
 
+    /// Every occurrence of query in each file's current text, as rg's --fixed-strings --smart-case found them.
+    /// Files open as background tabs, left unsaved; one undo step per file. done: replacements made, files skipped (read-only).
+    func replaceInFiles(_ query: String, with r: String, in urls: [URL], done: @escaping (_ count: Int, _ skipped: [String]) -> Void) {
+        let opts: NSString.CompareOptions = query.contains(where: \.isUppercase) ? [.literal] : [.literal, .caseInsensitive]
+        var count = 0, skipped: [String] = [], left = urls.count
+        func finish() { left -= 1; if left == 0 { done(count, skipped) } }
+        guard !query.isEmpty, !urls.isEmpty else { done(0, []); return }
+        for u in urls {
+            guard let d = docs.first(where: { sameFile($0.url, u) }) ?? open(u, show: false) else { skipped.append(u.lastPathComponent); finish(); continue }
+            whenLoaded(d) { [weak d] in
+                defer { finish() }
+                guard let d, d.loaded else { return }
+                guard d.readOnlyReason == nil, !d.large else { skipped.append(d.url.lastPathComponent); return }
+                let s = d.ns
+                var edits: [(NSRange, String)] = [], at = 0
+                while at < s.length {
+                    let f = s.range(of: query, options: opts, range: NSRange(location: at, length: s.length - at))
+                    if f.location == NSNotFound { break }
+                    edits.append((f, r))
+                    at = NSMaxRange(f)
+                }
+                if !edits.isEmpty, applyEdits(d.textView, edits) { count += edits.count }
+            }
+        }
+    }
+
     func whenLoaded(_ d: Doc, _ tries: Int = 300, _ f: @escaping () -> Void) {
         if d.loaded { f() } else if tries > 0 { DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) { [weak self] in self?.whenLoaded(d, tries - 1, f) } }
     }
@@ -1360,6 +1386,7 @@ func editorUISelfTest() {
     sessionSelfTest()
     lspFeaturesSelfTest()
     selectionSelfTest()
+    replaceInFilesSelfTest()
     scrollSelfTest()
     trustStatusSelfTest()
     print("editor ui selftest ok")
@@ -2016,6 +2043,44 @@ func statusActionsSelfTest() {
 }
 
 /// Finder/Dock opens and window drops: folders become the project, files open as tabs, dropped files are not pasted as text.
+func replaceInFilesSelfTest() {
+    let wasActive = Bench.active
+    Bench.active = true
+    let dir = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("lide-rif-\(getpid())")
+    try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { Bench.active = wasActive; try? FileManager.default.removeItem(at: dir) }
+    func spin(_ secs: Double, until ok: () -> Bool) {
+        let end = Date(timeIntervalSinceNow: secs)
+        while !ok() && Date() < end { RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.01)) }
+    }
+    let area = EditorArea()
+    let win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 600), styleMask: [.titled], backing: .buffered, defer: false)
+    win.contentView = area.view
+    let a = dir.appendingPathComponent("a.go"), b = dir.appendingPathComponent("b.txt"), bad = dir.appendingPathComponent("bad.txt")
+    try? "Foo foo FOO fooo\n".write(to: a, atomically: true, encoding: .utf8)
+    try? "foo\n".write(to: b, atomically: true, encoding: .utf8)
+    try? Data([0x66, 0x6f, 0x6f, 0xff]).write(to: bad) // not UTF-8: opens read-only
+    area.open(b)
+    let db = area.current!
+    spin(5) { db.loaded }
+    db.textView.insertText("foo ", replacementRange: NSRange(location: 0, length: 0)) // unsaved edit: replaced in the editor's text, not the disk's
+
+    var result: (Int, [String])?
+    area.replaceInFiles("foo", with: "bar", in: [a, b, bad]) { result = ($0, $1) }
+    spin(10) { result != nil }
+    let da = area.docs.first { $0.url.lastPathComponent == "a.go" }
+    precondition(result?.0 == 6 && result?.1 == ["bad.txt"], "lower-case query ignores case; read-only skipped: \(String(describing: result))")
+    precondition(da?.textView.string == "bar bar bar baro\n" && db.textView.string == "bar bar\n", "replaced: \(da?.textView.string ?? "-") / \(db.textView.string)")
+    precondition(da?.dirty == true && (try? String(contentsOf: a, encoding: .utf8)) == "Foo foo FOO fooo\n", "left unsaved for review")
+    precondition(area.current === db, "other files open in the background")
+    da!.undo.undo()
+    precondition(da?.textView.string == "Foo foo FOO fooo\n", "one undo step per file")
+    result = nil
+    area.replaceInFiles("Foo", with: "X", in: [a]) { result = ($0, $1) }
+    spin(10) { result != nil }
+    precondition(result?.0 == 1 && da?.textView.string == "X foo FOO fooo\n", "a capital letter matches case")
+}
+
 func openSelfTest() {
     let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("lide-open-\(getpid())").standardizedFileURL
     let proj = tmp.appendingPathComponent("proj"), other = tmp.appendingPathComponent("other")

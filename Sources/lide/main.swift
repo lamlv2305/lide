@@ -97,6 +97,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         settings.onFound = { [weak self] in // servers installed since launch
             self?.editor.docs.filter { $0.lsp == nil && !$0.large && $0.readOnlyReason == nil }.forEach { LSPHub.shared.attach($0) }
         }
+        search.onReplace = { [weak self] q, files, truncated in self?.askReplace(q, files, truncated: truncated) }
         search.onPick = { [weak self] url, hit in
             guard let self else { return }
             self.editor.open(url)
@@ -459,6 +460,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
     }
     @objc func findInFiles(_ sender: Any?) { search.show(.text, over: window) }
+    @objc func replaceInFiles(_ sender: Any?) {
+        search.show(.text, over: window)
+        search.status.stringValue = "type the text to replace, then ⌥⏎"
+    }
+
+    /// After Opt-Enter in Find in Files: ask for the new text, then change every match in those files (left unsaved).
+    func askReplace(_ query: String, _ files: [URL], truncated: Bool) {
+        guard !truncated else { alert("More than 2000 matches: the list was cut short, so not every match would be replaced. Narrow the search first."); return }
+        let a = NSAlert()
+        a.messageText = "Replace “\(query)” in \(files.count) file\(files.count == 1 ? "" : "s")"
+        a.informativeText = query.contains(where: \.isUppercase) ? "Matches the case you typed." : "Ignores case, like the search (type a capital letter to match case)."
+        let f = NSTextField(frame: NSRect(x: 0, y: 0, width: 300, height: 24))
+        f.placeholderString = "Replace with"
+        a.accessoryView = f
+        a.addButton(withTitle: "Replace All")
+        a.addButton(withTitle: "Cancel")
+        a.window.initialFirstResponder = f
+        guard a.runModal() == .alertFirstButtonReturn else { return }
+        editor.replaceInFiles(query, with: f.stringValue, in: files) { n, skipped in
+            if !skipped.isEmpty { alert("Replaced \(n). Skipped (read-only or too large): \(skipped.joined(separator: ", "))") }
+        }
+    }
 
     @objc func setIconTheme(_ sender: NSMenuItem) {
         guard let t = (sender.representedObject as? String).flatMap(IconTheme.init) else { return }
@@ -553,6 +576,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             item("Go to Line…", #selector(goToLine(_:)), "g", .control),
             item("Command Palette…", #selector(commandPalette(_:)), "p", [.command, .shift]),
             item("Find in Files…", #selector(findInFiles(_:)), "f", [.command, .shift]),
+            item("Replace in Files…", #selector(replaceInFiles(_:)), "h", [.command, .shift]),
             .separator(),
             item("Save", #selector(save(_:)), "s"),
             item("Close Tab", #selector(closeTab(_:)), "w"),

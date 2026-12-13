@@ -161,6 +161,7 @@ final class SearchPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate, N
     enum Mode { case files, text }
     var root: URL?
     var onPick: (URL, Hit?) -> Void = { _, _ in }
+    var onReplace: (_ query: String, _ files: [URL], _ truncated: Bool) -> Void = { _, _, _ in } // Opt-Enter in text mode
     private(set) var mode = Mode.files
     private(set) var files: [String] = []
     private(set) var shown: [String] = []
@@ -168,7 +169,7 @@ final class SearchPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate, N
     enum Row: Equatable { case file(String, count: Int), hit(Int) }
     private(set) var rows: [Row] = [] // text mode: a header per file, then its matches
     let field = NSTextField()
-    private let status = NSTextField(labelWithString: "")
+    let status = NSTextField(labelWithString: "")
     private let table = NSTableView()
     private let rg = RgRun()
     private var filesRoot: URL?
@@ -300,7 +301,7 @@ final class SearchPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate, N
             guard let self else { return }
             let more = self.hits.count >= SearchPanel.maxHits ? "+" : ""
             let files = self.rows.filter { if case .file = $0 { true } else { false } }.count
-            self.status.stringValue = err ?? "\(self.hits.count)\(more) matches in \(files) files"
+            self.status.stringValue = err ?? "\(self.hits.count)\(more) matches in \(files) files" + (self.hits.isEmpty ? "" : "  ·  ⌥⏎ replace all")
             self.reload()
         })
     }
@@ -375,6 +376,7 @@ final class SearchPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate, N
             table.selectRowIndexes([r], byExtendingSelection: false)
             table.scrollRowToVisible(r)
         case #selector(NSResponder.insertNewline(_:)): pick(table.selectedRow)
+        case #selector(NSResponder.insertNewlineIgnoringFieldEditor(_:)) where mode == .text: replaceAll() // Opt-Enter
         case #selector(NSResponder.cancelOperation(_:)): close()
         default: return false
         }
@@ -382,6 +384,16 @@ final class SearchPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate, N
     }
 
     @objc private func pickClicked() { pick(table.clickedRow) }
+
+    /// The files with matches, for a replace across them.
+    func replaceAll() {
+        guard let root, !hits.isEmpty else { NSSound.beep(); return }
+        var seen = Set<String>(), files: [URL] = []
+        for h in hits where seen.insert(h.path).inserted { files.append(root.appendingPathComponent(h.path)) }
+        let q = lastText, truncated = hits.count >= SearchPanel.maxHits
+        close()
+        onReplace(q, files, truncated)
+    }
 
     func pick(_ row: Int) {
         guard let root, row >= 0, row < table.numberOfRows else { return }
