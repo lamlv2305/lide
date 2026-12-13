@@ -30,14 +30,27 @@ extension EditorArea {
 
     // MARK: rename
 
-    /// Files not open yet open as background tabs; every file is left unsaved for review (undo works per file).
     func applyRename(_ edit: LSPWorkspaceEdit?, error: String?) {
         guard let edit, edit.changes.contains(where: { !$0.edits.isEmpty }) else { alert(error.map { "Can't rename: \($0)" } ?? "Nothing to rename here."); return }
-        guard edit.fileOps == 0 else { alert("This rename also creates, moves or deletes files, which lide can't do. Nothing was changed."); return }
+        if !applyWorkspaceEdit(edit) { alert("This rename also creates, moves or deletes files, which lide can't do. Nothing was changed.") }
+    }
+
+    /// Files not open yet open as background tabs; every file is left unsaved for review (undo works per file).
+    /// False, and nothing changed, when the edit also creates, moves or deletes files.
+    @discardableResult
+    func applyWorkspaceEdit(_ edit: LSPWorkspaceEdit) -> Bool {
+        guard edit.fileOps == 0 else { return false }
         for (url, edits) in edit.changes where !edits.isEmpty {
             guard let d = docs.first(where: { sameFile($0.url, url) }) ?? open(url, show: false) else { continue }
             whenLoaded(d) { [weak self, weak d] in if let self, let d { self.applyLSPEdits(d, edits) } }
         }
+        return true
+    }
+
+    /// A quick fix or refactor: its edit, then its command (which may send more edits through workspace/applyEdit).
+    func run(_ a: LSPCodeAction, on c: LSPClient) {
+        if let e = a.edit, !applyWorkspaceEdit(e) { alert("\"\(a.title)\" also creates, moves or deletes files, which lide can't do. Nothing was changed."); return }
+        if let cmd = a.command { c.executeCommand(cmd) { err in if let err { alert("\(a.title) failed: \(err)") } } }
     }
 
     // MARK: formatting
@@ -241,6 +254,49 @@ extension AppDelegate {
         }
     }
 
+    /// Cmd-.: quick fixes for the problems under the selection, then refactors; preferred fixes first.
+    @objc func quickFix(_ sender: Any?) {
+        guard let (d, c, _, _) = editor.lspTarget(), c.supports("codeActionProvider") else { NSSound.beep(); return }
+        let sel = d.textView.selectedRange(), a = d.position(sel.location), b = d.position(NSMaxRange(sel))
+        let range = LSPRange(start: LSPPosition(line: a["line"]!, col: a["character"]!), end: LSPPosition(line: b["line"]!, col: b["character"]!))
+        let diags = editor.problemsFor(d).filter { $0.range.start.line <= range.end.line && $0.range.end.line >= range.start.line }.map(\.raw)
+        let ver = d.version
+        c.codeActions(url: d.url, range: range, diagnostics: diags) { [weak self] actions in
+            guard let self, d.version == ver else { return }
+            let list = actions.filter { !$0.disabled }.enumerated().sorted {
+                ($0.element.preferred ? 0 : 1, $0.element.kind.hasPrefix("quickfix") ? 0 : 1, $0.offset) < ($1.element.preferred ? 0 : 1, $1.element.kind.hasPrefix("quickfix") ? 0 : 1, $1.offset)
+            }.map(\.element)
+            let rows = list.enumerated().map { i, x in ListRow(title: x.title, hint: x.kind, tag: i) }
+            self.palettes.show(in: self.rootView, placeholder: list.isEmpty ? "No quick fixes here" : "Quick fix…", items: rows) { [weak self] i in
+                guard let self, i < self.palettes.panel.shown.count else { return }
+                self.editor.run(list[self.palettes.panel.shown[i].tag], on: c)
+            }
+        }
+    }
+
+    /// Cmd-T: symbols across the project, asked from the server as you type.
+    @objc func goToProjectSymbol(_ sender: Any?) {
+        guard let c = LSPHub.shared.anyReady(prefer: editor.current?.lsp) else {
+            palettes.show(in: rootView, placeholder: "Project symbols need a running language server (trust the folder, open a code file)", items: []) { _ in }
+            return
+        }
+        var found: [LSPWorkspaceSymbol] = []
+        palettes.show(in: rootView, placeholder: "Go to symbol in project…", items: [], filter: { _, items in items }, onQuery: { [weak self] q in
+            guard !q.isEmpty else { found = []; self?.palettes.panel.items = []; return }
+            c.workspaceSymbols(q) { syms in
+                guard let self, self.palettes.isOpen, self.palettes.panel.query == q else { return }
+                found = syms
+                self.palettes.panel.items = syms.enumerated().map { i, s in
+                    ListRow(title: s.name, hint: "\(LSPDecode.symbolKind(s.kind)) · \(self.relPath(s.location.url)):\(s.location.range.start.line + 1)", tag: i)
+                }
+            }
+        }) { [weak self] i in
+            guard let self, i < self.palettes.panel.shown.count else { return }
+            let t = self.palettes.panel.shown[i].tag
+            if t < found.count { self.editor.jump(to: found[t].location) }
+        }
+    }
+
     @objc func nextProblem(_ sender: Any?) { editor.nextProblem(forward: true) }
     @objc func previousProblem(_ sender: Any?) { editor.nextProblem(forward: false) }
     @objc func formatDocument(_ sender: Any?) { editor.formatCurrent() }
@@ -348,4 +404,23 @@ func lspFeaturesSelfTest() {
     d.textView.insertText("x", replacementRange: NSRange(location: 0, length: 0))
     area.saveCurrent()
     precondition(!d.dirty && (try? String(contentsOf: u, encoding: .utf8))?.hasPrefix("xpackage") == true, "format on save without a server saves right away")
+
+    // code actions: a bare Command, a CodeAction with an edit, a disabled one
+    let acts = LSPDecode.codeActions([
+        ["title": "Organize", "command": "x.organize", "arguments": [1]],
+        ["title": "Fix it", "kind": "quickfix", "isPreferred": true, "edit": ["changes": [u.absoluteString: [["range": ["start": ["line": 0, "character": 0], "end": ["line": 0, "character": 1]], "newText": ""]]]]],
+        ["title": "Nope", "kind": "refactor", "disabled": ["reason": "no"]],
+    ])
+    precondition(acts.count == 3 && acts[0].command?["command"] as? String == "x.organize" && acts[0].edit == nil, "a bare Command runs as is")
+    precondition(acts[1].preferred && acts[1].kind == "quickfix" && acts[1].edit?.changes.first?.edits.count == 1 && acts[2].disabled, "action fields")
+    let beforeFix = d.ns as String
+    area.run(acts[1], on: LSPClient(exe: "/usr/bin/true", args: [], root: dir, path: [])) // never started: an edit-only action needs no server
+    precondition(d.ns as String == String(beforeFix.dropFirst()), "quick fix edit applied: \(d.ns)")
+    // workspace symbols: SymbolInformation, and WorkspaceSymbol whose location has no range
+    let ws = LSPDecode.workspaceSymbols([
+        ["name": "Foo", "kind": 12, "containerName": "pkg", "location": ["uri": u.absoluteString, "range": ["start": ["line": 3, "character": 5], "end": ["line": 3, "character": 8]]]],
+        ["name": "Bar", "kind": 5, "location": ["uri": u.absoluteString]],
+        ["name": "bad"],
+    ])
+    precondition(ws.count == 2 && ws[0].location.range.start.line == 3 && ws[0].container == "pkg" && ws[1].location.range.start.line == 0, "workspace symbols")
 }

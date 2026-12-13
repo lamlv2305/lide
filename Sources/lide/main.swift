@@ -577,6 +577,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             item("Duplicate Line Up", #selector(EditorTextView.duplicateLineUp(_:)), up, [.option, .shift]),
             item("Duplicate Line Down", #selector(EditorTextView.duplicateLineDown(_:)), down, [.option, .shift]),
             item("Format Document", #selector(formatDocument(_:)), "f", [.option, .shift]),
+            item("Quick Fix…", #selector(quickFix(_:)), "."),
             item("Revert Change", #selector(revertChange(_:)), "z", [.command, .option]),
             .separator(),
             item("Add Next Occurrence", #selector(EditorTextView.addNextOccurrence(_:)), "d"),
@@ -595,7 +596,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         sub("View", [
             icons,
             .separator(),
-            item("Font…", #selector(showFonts(_:)), "t"),
+            item("Font…", #selector(showFonts(_:)), ""), // Cmd-T is project symbols, as in VS Code
             item("Bigger", #selector(biggerFont(_:)), "="),
             item("Smaller", #selector(smallerFont(_:)), "-"),
             item("Default Size", #selector(resetFont(_:)), "0"),
@@ -605,6 +606,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         ])
         sub("Go", [
             item("Go to Symbol in File…", #selector(goToSymbol(_:)), "o", [.command, .shift]),
+            item("Go to Symbol in Project…", #selector(goToProjectSymbol(_:)), "t"),
             item("Find References", #selector(findReferences(_:)), fkey(NSF12FunctionKey), .shift),
             item("Rename Symbol…", #selector(renameSymbol(_:)), fkey(NSF2FunctionKey), []),
             .separator(),

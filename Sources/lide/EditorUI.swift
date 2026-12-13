@@ -195,6 +195,7 @@ extension EditorArea {
         let hub = LSPHub.shared
         hub.onDiagnostics = { [weak self] url, list in self?.diagnostics(url, list) }
         hub.onStatus = { [weak self] _, _ in self?.emitStatus() }
+        hub.onApplyEdit = { [weak self] e in self?.applyWorkspaceEdit(e) ?? false }
         NotificationCenter.default.addObserver(forName: LSPHub.trustDidChange, object: hub, queue: .main) { [weak self] _ in self?.emitStatus() }
         let m = NSMenu()
         m.delegate = self
@@ -1183,6 +1184,30 @@ func runUICheck(path: String) -> Int32 {
         let ok = wait(30) { formatted } && (d.ns as String).contains(fmt.good)
         report("format", ok, ok ? "'\(fmt.bad.trimmingCharacters(in: .newlines))' -> '\(fmt.good)'" : "formatted: \(formatted), text has '\(fmt.good)': \((d.ns as String).contains(fmt.good))")
     } else { print("format: SKIPPED (server has no documentFormattingProvider)") }
+
+    ask("project symbols", "workspaceSymbolProvider", { c, done in c.workspaceSymbols(plan.name, done: done) }) { (syms: [LSPWorkspaceSymbol]) in
+        let hit = syms.first { $0.name.contains(plan.name) }
+        return (hit.map { area.sameFile($0.location.url, d.url) } ?? false, "\(syms.count) symbols, \(plan.name) in this file: \(hit.map { area.sameFile($0.location.url, d.url) } ?? false)")
+    }
+    // Cmd-. on the literal 1 in the declaration: extract it into a variable, through an edit or a command (then workspace/applyEdit)
+    let lit = ns.range(of: "\\b1\\b", options: .regularExpression, range: NSRange(location: declName.location, length: ns.length - declName.location)) // formatting may have split the body
+    let la = d.position(lit.location), lb = d.position(lit.location + 1)
+    ask("quick fix", "codeActionProvider", { c, done in
+        c.codeActions(url: d.url, range: LSPRange(start: LSPPosition(line: la["line"]!, col: la["character"]!), end: LSPPosition(line: lb["line"]!, col: lb["character"]!)),
+                      diagnostics: area.problemsFor(d).map(\.raw), done: done)
+    }) { (all: [LSPCodeAction]) in
+        let actions = all.filter { !$0.disabled }
+        var detail = "\(actions.count) actions (\(all.count - actions.count) disabled)"
+        guard let a = actions.first(where: { $0.kind.hasPrefix("refactor.extract") && ($0.title.lowercased().contains("variable") || $0.title.lowercased().contains("constant")) }), let c = d.lsp else {
+            return (false, detail + ", no extract action: " + actions.prefix(4).map(\.title).joined(separator: ", "))
+        }
+        let before = d.ns as String
+        area.run(a, on: c)
+        let changed = wait(10) { (d.ns as String) != before }
+        detail += "; '\(a.title)' via \(a.edit != nil ? "edit" : "command + applyEdit"): text changed: \(changed)"
+        if changed { _ = wait(0.3) { false }; while d.undo.canUndo && (d.ns as String) != before { d.undo.undo() } }
+        return (changed && (d.ns as String) == before, detail + (changed ? ", undone: \((d.ns as String) == before)" : ""))
+    }
 
     use = ns.range(of: plan.name + "()", options: .backwards) // formatting may have moved it
 

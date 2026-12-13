@@ -8,7 +8,7 @@ enum LSPDocStatus { case restricted, server(LSPStatus) }
 /// col is a UTF-16 unit count, as LSP expects (we only offer utf-16 in initialize).
 struct LSPPosition: Equatable { var line: Int; var col: Int }
 struct LSPRange: Equatable { var start: LSPPosition; var end: LSPPosition }
-struct LSPDiagnostic { var range: LSPRange; var severity: Int; var message: String; var source: String? } // severity 1 error, 2 warning, 3 info, 4 hint
+struct LSPDiagnostic { var range: LSPRange; var severity: Int; var message: String; var source: String?; var raw: [String: Any] = [:] } // severity 1 error, 2 warning, 3 info, 4 hint; raw goes back in codeAction requests
 struct LSPLocation { var url: URL; var range: LSPRange }
 struct LSPCompletionItem {
     var label: String
@@ -22,6 +22,8 @@ struct LSPCompletionList { var items: [LSPCompletionItem]; var isIncomplete: Boo
 struct LSPTextEdit: Equatable { var range: LSPRange; var newText: String }
 struct LSPWorkspaceEdit { var changes: [(url: URL, edits: [LSPTextEdit])]; var fileOps: Int } // fileOps: creates, renames, deletes (not supported)
 struct LSPSymbol: Equatable { var name: String; var kind: Int; var range: LSPRange; var depth: Int } // range: the name (selectionRange)
+struct LSPCodeAction { var title: String; var kind: String; var preferred: Bool; var edit: LSPWorkspaceEdit?; var command: [String: Any]?; var disabled: Bool }
+struct LSPWorkspaceSymbol { var name: String; var kind: Int; var container: String?; var location: LSPLocation }
 struct LSPSignature: Equatable { var label: String; var active: NSRange? } // active: the current parameter inside label
 
 // MARK: framing
@@ -183,7 +185,7 @@ enum LSPDecode {
         guard let p = params as? [String: Any], let s = p["uri"] as? String, let url = URL(string: s) else { return nil }
         let list = (p["diagnostics"] as? [[String: Any]] ?? []).compactMap { d -> LSPDiagnostic? in
             guard let r = range(d["range"]), let m = d["message"] as? String else { return nil }
-            return LSPDiagnostic(range: r, severity: d["severity"] as? Int ?? 1, message: m, source: d["source"] as? String)
+            return LSPDiagnostic(range: r, severity: d["severity"] as? Int ?? 1, message: m, source: d["source"] as? String, raw: d)
         }
         return (url, list)
     }
@@ -281,6 +283,26 @@ enum LSPDecode {
             }
         }
         return LSPSignature(label: label, active: active)
+    }
+
+    /// (Command | CodeAction)[]: a bare Command becomes an action that only runs it.
+    static func codeActions(_ v: Any?) -> [LSPCodeAction] {
+        (v as? [[String: Any]] ?? []).compactMap { d in
+            guard let title = d["title"] as? String else { return nil }
+            if d["command"] is String { return LSPCodeAction(title: title, kind: "", preferred: false, edit: nil, command: d, disabled: false) }
+            return LSPCodeAction(title: title, kind: d["kind"] as? String ?? "", preferred: d["isPreferred"] as? Bool ?? false,
+                                 edit: workspaceEdit(d["edit"]), command: d["command"] as? [String: Any], disabled: d["disabled"] != nil)
+        }
+    }
+
+    /// SymbolInformation[] or WorkspaceSymbol[] (whose location may have no range: the file's top then).
+    static func workspaceSymbols(_ v: Any?) -> [LSPWorkspaceSymbol] {
+        (v as? [[String: Any]] ?? []).prefix(500).compactMap { d in
+            guard let name = d["name"] as? String, let loc = d["location"] as? [String: Any],
+                  let s = loc["uri"] as? String, let u = URL(string: s) else { return nil }
+            let r = range(loc["range"]) ?? LSPRange(start: LSPPosition(line: 0, col: 0), end: LSPPosition(line: 0, col: 0))
+            return LSPWorkspaceSymbol(name: name, kind: d["kind"] as? Int ?? 0, container: d["containerName"] as? String, location: LSPLocation(url: u, range: r))
+        }
     }
 
     static let maxCompletions = 200

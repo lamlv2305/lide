@@ -7,6 +7,13 @@ final class LSPHub {
     var onTokens: (Doc) -> Void = { _ in }
     var onDiagnostics: (URL, [LSPDiagnostic]) -> Void = { _, _ in }
     var onStatus: (String, LSPStatus) -> Void = { _, _ in } // server command, new status
+    var onApplyEdit: (LSPWorkspaceEdit) -> Bool = { _ in false } // a server asks us to change files (after a command we ran)
+
+    /// A running server for project-wide requests (workspace symbols): the current doc's, else any ready one.
+    func anyReady(prefer: LSPClient?) -> LSPClient? {
+        if let p = prefer, p.status == .ready { return p }
+        return clients.values.first { $0.status == .ready }
+    }
     private(set) var statuses: [String: LSPStatus] = [:]
     private(set) var diagnostics: [URL: [LSPDiagnostic]] = [:]
     private var clients: [String: LSPClient] = [:]
@@ -146,6 +153,7 @@ final class LSPHub {
             if server.cmd == "typescript-language-server", let ts = LSPHub.tsserverFallback(exe: exe, root: root) { opts["tsserver"] = ["path": ts] }
             let c = LSPClient(exe: exe, args: server.args, root: root, path: clean, options: opts)
             c.onStatus = { [weak self] s in self?.setStatus(server.cmd, s) }
+            c.onApplyEdit = { [weak self] e in self?.onApplyEdit(e) ?? false }
             c.onDiagnostics = { [weak self] url, list in
                 self?.diagnostics[url] = list
                 self?.onDiagnostics(url, list)
@@ -198,6 +206,7 @@ func shellPath() -> [String] {
 final class LSPClient {
     var onStatus: (LSPStatus) -> Void = { _ in }
     var onDiagnostics: (URL, [LSPDiagnostic]) -> Void = { _, _ in }
+    var onApplyEdit: (LSPWorkspaceEdit) -> Bool = { _ in false }
     private(set) var status = LSPStatus.starting
     private(set) var resyncs = 0 // times the shadow disagreed with the real text
     private(set) var syncKind = 1 // 0 none, 1 full, 2 incremental
@@ -283,7 +292,8 @@ final class LSPClient {
             "initializationOptions": options.merging(["semanticTokens": true]) { a, _ in a },
             "capabilities": [
                 "general": ["positionEncodings": ["utf-16"]],
-                "workspace": ["configuration": true, "workspaceFolders": true, "workspaceEdit": ["documentChanges": true]],
+                "workspace": ["configuration": true, "workspaceFolders": true, "workspaceEdit": ["documentChanges": true],
+                              "applyEdit": true, "executeCommand": [:], "symbol": ["symbolKind": ["valueSet": Array(1...26)]]],
                 "textDocument": [
                     "synchronization": ["dynamicRegistration": false],
                     "publishDiagnostics": ["relatedInformation": false],
@@ -291,6 +301,8 @@ final class LSPClient {
                     "hover": ["contentFormat": ["markdown", "plaintext"]],
                     "completion": ["completionItem": ["snippetSupport": false, "documentationFormat": ["plaintext"]]],
                     "references": [:],
+                    "codeAction": ["codeActionLiteralSupport": ["codeActionKind": ["valueSet": ["", "quickfix", "refactor", "refactor.extract", "refactor.inline", "refactor.rewrite", "source", "source.organizeImports", "source.fixAll"]]],
+                                   "isPreferredSupport": true, "disabledSupport": true],
                     "rename": ["prepareSupport": false],
                     "documentSymbol": ["hierarchicalDocumentSymbolSupport": true],
                     "formatting": [:],
@@ -521,6 +533,40 @@ final class LSPClient {
         docRequest("rename", "textDocument/rename", url, line, col, extra: ["newName": name], decode: LSPDecode.workspaceEdit) { [weak self] e in done(e, self?.lastError) }
     }
 
+    /// diagnostics: the raw objects the server published for that range (servers match quick fixes to them).
+    func codeActions(url: URL, range: LSPRange, diagnostics: [[String: Any]], done: @escaping ([LSPCodeAction]) -> Void) {
+        let r: [String: Any] = ["start": ["line": range.start.line, "character": range.start.col], "end": ["line": range.end.line, "character": range.end.col]]
+        fileRequest("codeAction", "textDocument/codeAction", url, extra: ["range": r, "context": ["diagnostics": diagnostics, "triggerKind": 1]],
+                    decode: LSPDecode.codeActions, done: done)
+    }
+
+    /// Runs a Command; the server may then send workspace/applyEdit (onApplyEdit). error: the error reply, if any.
+    func executeCommand(_ cmd: [String: Any], done: @escaping (_ error: String?) -> Void = { _ in }) {
+        guard let name = cmd["command"] as? String else { return }
+        whenReady { [weak self] in
+            guard let self else { return }
+            self.lastError = nil
+            var params: [String: Any] = ["command": name]
+            if let a = cmd["arguments"] { params["arguments"] = a }
+            self.request("workspace/executeCommand", params, decode: { $0 }) { [weak self] _ in done(self?.lastError) }
+        }
+    }
+
+    /// Project-wide symbol search; an older search still running is cancelled.
+    func workspaceSymbols(_ query: String, done: @escaping ([LSPWorkspaceSymbol]) -> Void) {
+        whenReady { [weak self] in
+            guard let self else { return }
+            if let old = self.latest["workspaceSymbol"] { self.cancel(old) }
+            var mine = 0
+            mine = self.request("workspace/symbol", ["query": query], decode: LSPDecode.workspaceSymbols) { [weak self] r in
+                guard let self, self.latest["workspaceSymbol"] == mine else { return }
+                self.latest["workspaceSymbol"] = nil
+                done(r)
+            }
+            self.latest["workspaceSymbol"] = mine
+        }
+    }
+
     func symbols(url: URL, done: @escaping ([LSPSymbol]) -> Void) {
         fileRequest("symbols", "textDocument/documentSymbol", url, decode: LSPDecode.symbols, done: done)
     }
@@ -628,6 +674,9 @@ final class LSPClient {
         var result: Any = NSNull()
         if method == "workspace/configuration", let items = (params as? [String: Any])?["items"] as? [Any] {
             result = items.map { _ in ["semanticTokens": true] }
+        } else if method == "workspace/applyEdit" {
+            let edit = LSPDecode.workspaceEdit((params as? [String: Any])?["edit"])
+            result = ["applied": edit.map(onApplyEdit) ?? false]
         }
         send(["jsonrpc": "2.0", "id": id, "result": result])
     }
