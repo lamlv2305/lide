@@ -1,15 +1,23 @@
 #!/bin/sh
 # Build lide.app, install it to /Applications and a `lide` command to ~/.local/bin.
+# --dist: universal (Apple silicon + Intel) build for a release, not installed. LIDE_VERSION sets the version.
 set -e
 cd "$(dirname "$0")"
-swift build -c release
+VERSION="${LIDE_VERSION:-0.1}"
+if [ "$1" = "--dist" ]; then
+  swift build -c release --arch arm64 --arch x86_64
+  BIN="$(swift build -c release --arch arm64 --arch x86_64 --show-bin-path)/lide"
+else
+  swift build -c release
+  BIN=.build/release/lide
+fi
 APP=build/lide.app
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS"
-cp .build/release/lide "$APP/Contents/MacOS/lide"
+cp "$BIN" "$APP/Contents/MacOS/lide"
 mkdir -p "$APP/Contents/Resources"
 cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
-cat > "$APP/Contents/Info.plist" <<'EOF'
+cat > "$APP/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
@@ -18,7 +26,8 @@ cat > "$APP/Contents/Info.plist" <<'EOF'
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundleName</key><string>lide</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>0.1</string>
+  <key>CFBundleShortVersionString</key><string>$VERSION</string>
+  <key>CFBundleVersion</key><string>$VERSION</string>
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>NSHighResolutionCapable</key><true/>
   <!-- Alternate: lide shows in Open With and takes Dock drops, but never becomes the default by itself -->
@@ -50,6 +59,7 @@ cat > "$APP/Contents/Info.plist" <<'EOF'
 EOF
 codesign --force --options runtime --sign - "$APP"
 echo "built $APP"
+[ "$1" = "--dist" ] && exit 0
 
 rm -rf /Applications/lide.app
 ditto "$APP" /Applications/lide.app

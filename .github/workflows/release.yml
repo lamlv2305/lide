@@ -1,0 +1,73 @@
+# Push a tag like v0.2.0 to build lide.app and publish it as a GitHub release.
+# Run it by hand (Actions > release > Run workflow) to build without releasing: the zip is kept as a workflow artifact.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      # Pinned by commit: a moved tag can't change what runs here.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Toolchain
+        run: swift --version
+
+      - name: Build and self test
+        run: |
+          swift build -c release
+          .build/release/lide --selftest
+
+      - name: Build the app (Apple silicon + Intel)
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then v="${GITHUB_REF_NAME#v}"; else v="0.0.0-${GITHUB_SHA::7}"; fi
+          echo "VERSION=$v" >> "$GITHUB_ENV"
+          LIDE_VERSION="$v" ./make-app.sh --dist
+          ditto -c -k --keepParent build/lide.app "lide-$v-macos.zip"
+          shasum -a 256 "lide-$v-macos.zip" > "lide-$v-macos.zip.sha256"
+          cat "lide-$v-macos.zip.sha256"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: lide-${{ env.VERSION }}-macos
+          path: lide-${{ env.VERSION }}-macos.zip*
+          retention-days: 7
+
+  release:
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # only this job can create the release
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          merge-multiple: true
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cat > notes.md <<'EOF'
+          Universal build for macOS 14 or later (Apple silicon and Intel).
+
+          The app is not signed with an Apple Developer ID, so macOS blocks it the first time. After unzipping, run:
+
+          ```sh
+          xattr -dr com.apple.quarantine lide.app && mv lide.app /Applications/
+          ```
+
+          or open it once, then allow it in System Settings > Privacy & Security > Open Anyway.
+
+          Check the download: `shasum -a 256 -c lide-*-macos.zip.sha256`
+          EOF
+          gh release create "$GITHUB_REF_NAME" lide-*-macos.zip lide-*-macos.zip.sha256 \
+            --repo "$GITHUB_REPOSITORY" --title "lide $GITHUB_REF_NAME" --notes-file notes.md --generate-notes --verify-tag
