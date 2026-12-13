@@ -80,6 +80,7 @@ final class LSPHub {
 
     /// Binary of the running server for cmd, nil when none was started.
     func exe(for cmd: String) -> String? { clients[cmd]?.exe }
+    func version(for cmd: String) -> String? { clients[cmd]?.version }
 
     /// Stop the server for cmd and forget it; the caller attaches its docs again. Their diagnostics are dropped.
     func restart(_ cmd: String, files: [URL]) {
@@ -175,6 +176,7 @@ final class LSPClient {
     private(set) var status = LSPStatus.starting
     private(set) var resyncs = 0 // times the shadow disagreed with the real text
     private(set) var syncKind = 1 // 0 none, 1 full, 2 incremental
+    private(set) var version: String? // from serverInfo in the initialize answer, shortened
 
     private struct Pending { let decode: (Any?) -> Any?; let done: (Any?) -> Void }
     private final class OpenDoc {
@@ -273,6 +275,7 @@ final class LSPClient {
         request("initialize", params) { [weak self] res in
             guard let self, g == self.gen else { return }
             let caps = res["capabilities"] as? [String: Any]
+            self.version = ((res["serverInfo"] as? [String: Any])?["version"] as? String).flatMap(shortVersion)
             let provider = caps?["semanticTokensProvider"] as? [String: Any]
             self.legend = (provider?["legend"] as? [String: Any])?["tokenTypes"] as? [String] ?? []
             self.rangeTokens = (provider?["range"] as? Bool ?? (provider?["range"] is [String: Any]))
@@ -549,6 +552,15 @@ final class LSPClient {
         }
         send(["jsonrpc": "2.0", "id": id, "result": result])
     }
+}
+
+/// serverInfo.version as one short word: gopls sends its whole build info as JSON, others a plain string.
+func shortVersion(_ v: String) -> String? {
+    if v.hasPrefix("{"), let o = try? JSONSerialization.jsonObject(with: Data(v.utf8)) as? [String: Any] {
+        return ((o["Main"] as? [String: Any])?["Version"] as? String) ?? o["Version"] as? String
+    }
+    let w = v.split(separator: " ").first.map(String.init) ?? v
+    return w.isEmpty ? nil : String(w.prefix(40))
 }
 
 // MARK: --lsp-check

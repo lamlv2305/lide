@@ -285,7 +285,7 @@ extension EditorArea {
                 case nil: info("\(cmd): not started")
                 case .server(let s)?:
                     let word = switch s { case .ready: "running"; case .starting: "starting"; case .notFound: "not found on PATH"; case .crashed: "crashed" }
-                    info("\(cmd): \(word)")
+                    info("\(cmd): \(word)" + (hub.version(for: cmd).map { " (\($0))" } ?? ""))
                     if let exe = hub.exe(for: cmd) ?? hub.find(cmd) {
                         info("Binary: " + short(exe))
                         let real = URL(fileURLWithPath: exe).resolvingSymlinksInPath().path
@@ -1115,8 +1115,8 @@ func runUICheck(path: String) -> Int32 {
     let pid = hub.statuses[cmd]
     area.restartServer(cmd)
     let restarted = hub.exe(for: cmd) != nil && wait(30) { hub.statuses[cmd] == .ready } && d.lsp != nil
-    report("lsp menu", pid == .ready && titles.contains("\(cmd): running") && titles.contains { $0.hasPrefix("Binary: ") } && FileManager.default.isExecutableFile(atPath: bin) && restarted,
-           "\(bin), restart ready: \(restarted)")
+    report("lsp menu", pid == .ready && titles.contains { $0.hasPrefix("\(cmd): running") } && titles.contains { $0.hasPrefix("Binary: ") } && FileManager.default.isExecutableFile(atPath: bin) && restarted,
+           "\(titles.first ?? ""), \(bin), restart ready: \(restarted)")
 
     hub.shutdown()
     return fails > 0 ? 1 : 0
@@ -1768,6 +1768,8 @@ func statusBarSelfTest() {
     area.onShowServers = { shown = true }
     (area.lspMenu().items.last as? ActionItem).map { _ = $0.target?.perform($0.action, with: $0) }
     precondition(shown, "Language Servers… opens settings")
+    precondition(shortVersion(#"{"GoVersion":"go1.23","Main":{"Path":"golang.org/x/tools/gopls","Version":"v0.22.0"}}"#) == "v0.22.0", "gopls build info")
+    precondition(shortVersion("4.3.3") == "4.3.3" && shortVersion("0.3.2 (abc 2024-01-01)") == "0.3.2" && shortVersion("") == nil, "plain versions")
     print("status bar selftest ok")
 }
 
