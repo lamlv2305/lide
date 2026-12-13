@@ -194,6 +194,8 @@ final class SettingsWindow: NSObject, NSTableViewDataSource, NSTableViewDelegate
             row("Detect Indentation", "Guess tabs or spaces and the step from the file.", toggle(Prefs.detectIndentation, #selector(detectChanged))),
             row("Indent Guides", "Thin lines at each indent level.", toggle(Prefs.indentGuides, #selector(guidesChanged))),
             row("Word Wrap", "Wrap long lines at the window edge instead of scrolling sideways.", toggle(Prefs.wordWrap, #selector(wrapChanged))),
+            row("Auto Close Brackets", "Typing ( [ { or a quote adds the closing one.", toggle(Prefs.autoClosePairs, #selector(pairsChanged))),
+            row("Format on Save", "Ask the language server to format the file when you save.", toggle(Prefs.formatOnSave, #selector(formatChanged))),
         ])
     }
 
@@ -281,6 +283,8 @@ final class SettingsWindow: NSObject, NSTableViewDataSource, NSTableViewDelegate
     @objc private func lineHeightChanged(_ p: NSPopUpButton) { apply { Prefs.lineHeight = Self.lineHeights[p.indexOfSelectedItem] } }
     @objc private func tabChanged(_ c: NSSegmentedControl) { apply { Prefs.tabSize = Self.tabSizes[c.selectedSegment] } }
     @objc private func wrapChanged(_ s: NSSwitch) { apply { Prefs.wordWrap = s.state == .on } }
+    @objc private func pairsChanged(_ s: NSSwitch) { Prefs.autoClosePairs = s.state == .on }
+    @objc private func formatChanged(_ s: NSSwitch) { Prefs.formatOnSave = s.state == .on }
     @objc private func spacesChanged(_ s: NSSwitch) { apply { Prefs.insertSpaces = s.state == .on } }
     @objc private func detectChanged(_ s: NSSwitch) { apply { Prefs.detectIndentation = s.state == .on } }
     @objc private func guidesChanged(_ s: NSSwitch) { apply { Prefs.indentGuides = s.state == .on } }

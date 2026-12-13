@@ -462,6 +462,7 @@ extension EditorArea {
     }
 
     func selectionChanged(_ d: Doc) {
+        (d.textView as? EditorTextView)?.updateBracketMatch()
         guard d === current else { return }
         emitStatus()
         if ui.list != nil { refilterCompletion(d) }
@@ -1212,6 +1213,7 @@ func editorUISelfTest() {
     statusBarSelfTest()
     statusActionsSelfTest()
     openSelfTest()
+    editCommandsSelfTest()
     scrollSelfTest()
     trustStatusSelfTest()
     print("editor ui selftest ok")

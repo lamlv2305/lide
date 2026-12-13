@@ -510,6 +510,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             main.addItem(holder)
         }
         let find = #selector(NSResponder.performTextFinderAction(_:))
+        let up = String(UnicodeScalar(NSUpArrowFunctionKey)!), down = String(UnicodeScalar(NSDownArrowFunctionKey)!)
         sub("lide", [
             item("Settings…", #selector(showSettings(_:)), ","),
             .separator(),
@@ -542,6 +543,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             item("Find and Replace…", find, "f", [.command, .option], tag: 12),
             item("Find Next", find, "g", tag: 2),
             item("Find Previous", find, "g", [.command, .shift], tag: 3),
+            .separator(),
+            item("Toggle Comment", #selector(EditorTextView.toggleComment(_:)), "/"),
+            item("Move Line Up", #selector(EditorTextView.moveLineUp(_:)), up, .option),
+            item("Move Line Down", #selector(EditorTextView.moveLineDown(_:)), down, .option),
+            item("Duplicate Line Up", #selector(EditorTextView.duplicateLineUp(_:)), up, [.option, .shift]),
+            item("Duplicate Line Down", #selector(EditorTextView.duplicateLineDown(_:)), down, [.option, .shift]),
         ])
         let icons = NSMenuItem(title: "File Icons", action: nil, keyEquivalent: "")
         icons.submenu = NSMenu(title: "File Icons")

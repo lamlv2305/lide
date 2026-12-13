@@ -143,6 +143,7 @@ final class EditorTextView: NSTextView {
     var onCmdClick: ((Int) -> Bool)? // character index under the pointer
     var onHover: ((Int?) -> Void)? // character under the pointer, nil when none
     private var hoverArea: NSTrackingArea?
+    var bracketPair: [Int] = [] // the bracket at the caret and its partner, boxed
 
     /// VS Code dark: editorIndentGuide.background; on a light editor the same line in black.
     var guideColor: NSColor { Style.pal(effectiveAppearance).dark ? NSColor(white: 1, alpha: 0.1) : NSColor(white: 0, alpha: 0.1) }
@@ -169,6 +170,7 @@ final class EditorTextView: NSTextView {
 
     override func insertText(_ string: Any, replacementRange: NSRange) {
         guard let d = doc else { return super.insertText(string, replacementRange: replacementRange) }
+        if let s = string as? String, typePair(s, replacementRange: replacementRange) { return }
         if let s = string as? String { super.insertText(Self.lineEndings(s, crlf: d.crlf), replacementRange: replacementRange) }
         else if let a = string as? NSAttributedString { super.insertText(Self.lineEndings(a.string, crlf: d.crlf), replacementRange: replacementRange) }
         else { super.insertText(string, replacementRange: replacementRange) }
@@ -220,6 +222,7 @@ final class EditorTextView: NSTextView {
     override func drawBackground(in rect: NSRect) {
         super.drawBackground(in: rect)
         drawSquiggles(in: rect)
+        drawBracketMatch(in: rect)
         guard Prefs.indentGuides, let d = doc, let lm = layoutManager, let tc = textContainer else { return }
         let ns = d.ns
         guard ns.length > 0 else { return }
