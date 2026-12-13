@@ -251,7 +251,7 @@ extension EditorArea {
                 case .ready: lsp = cmd; look = .ready
                 case .starting: lsp = cmd + ": starting"; look = .busy
                 case .notFound: lsp = cmd + ": not found"; look = .bad
-                case .crashed: lsp = cmd + ": crashed"; look = .bad
+                case .crashed: lsp = cmd + (LSPHub.shared.failure(for: cmd) == "exited twice" ? ": crashed" : ": failed"); look = .bad
                 }
             }
         }
@@ -286,6 +286,7 @@ extension EditorArea {
                 case .server(let s)?:
                     let word = switch s { case .ready: "running"; case .starting: "starting"; case .notFound: "not found on PATH"; case .crashed: "crashed" }
                     info("\(cmd): \(word)" + (hub.version(for: cmd).map { " (\($0))" } ?? ""))
+                    if s == .crashed, let why = hub.failure(for: cmd) { info(why.count > 90 ? String(why.prefix(90)) + "…" : why) }
                     if let exe = hub.exe(for: cmd) ?? hub.find(cmd) {
                         info("Binary: " + short(exe))
                         let real = URL(fileURLWithPath: exe).resolvingSymlinksInPath().path
@@ -983,7 +984,7 @@ private func uiPlan(_ ext: String) -> (name: String, helper: String, bad: String
     case "go": ("lideCheckTarget", "\nfunc lideCheckTarget() int { return 1 }\n\nfunc lideCheckUse() int { return lideCheckTarget() }\n", "\nvar lideBad int = \"s\"\n")
     case "ts", "tsx", "mts", "cts": ("lideCheckTarget", "\nfunction lideCheckTarget(): number { return 1 }\n\nfunction lideCheckUse(): number { return lideCheckTarget() }\n", "\nconst lideBad: number = \"s\";\n")
     case "js", "jsx", "mjs", "cjs": ("lideCheckTarget", "\nfunction lideCheckTarget() { return 1 }\n\nfunction lideCheckUse() { return lideCheckTarget() }\n", "\nconst lideBad = ;\n")
-    case "rs": ("lide_check_target", "\nfn lide_check_target() -> i32 { 1 }\n\nfn lide_check_use() -> i32 { lide_check_target() }\n", "\nfn lide_bad() { let _x: i32 = \"s\"; }\n")
+    case "rs": ("lide_check_target", "\nfn lide_check_target() -> i32 { 1 }\n\nfn lide_check_use() -> i32 { lide_check_target() }\n", "\nfn lide_bad() { lide_check_target(1); }\n")
     default: nil
     }
 }
@@ -1026,7 +1027,7 @@ func runUICheck(path: String) -> Int32 {
     switch hub.statuses[cmd] {
     case .notFound?: return skipAll("\(cmd) not found on PATH")
     case .ready?: break
-    default: print("FAIL \(cmd) did not start"); hub.shutdown(); return 1
+    default: print("FAIL \(cmd) did not start: \(hub.failure(for: cmd) ?? "no reason given")"); hub.shutdown(); return 1
     }
     let tv = d.textView, ns = d.ns, lm = tv.layoutManager!
     window.makeFirstResponder(tv)
@@ -1052,7 +1053,11 @@ func runUICheck(path: String) -> Int32 {
         while i < ns.length { var run = NSRange(location: 0, length: 0); if lm.temporaryAttribute(.lideDiag, atCharacterIndex: i, longestEffectiveRange: &run, in: NSRange(location: 0, length: ns.length)) is DiagMark { return true }; i = max(NSMaxRange(run), i + 1) }
         return false
     }
-    let gotDiag = wait(30) { d.diagCounts.errors > 0 && markedAfterBad() }
+    var gotDiag = false
+    for _ in 0..<6 where !gotDiag { // keep typing like a person would: rust-analyzer skips edits made while it still loads the workspace
+        gotDiag = wait(5) { d.diagCounts.errors > 0 && markedAfterBad() }
+        if !gotDiag { type(" "); tv.insertText("", replacementRange: NSRange(location: d.ns.length - 1, length: 1)) }
+    }
     let marked = markedAfterBad()
     let dots = d.diagLines(in: NSRange(location: 0, length: ns.length))
     area.emitStatus()
@@ -1770,6 +1775,22 @@ func statusBarSelfTest() {
     precondition(shown, "Language Servers… opens settings")
     precondition(shortVersion(#"{"GoVersion":"go1.23","Main":{"Path":"golang.org/x/tools/gopls","Version":"v0.22.0"}}"#) == "v0.22.0", "gopls build info")
     precondition(shortVersion("4.3.3") == "4.3.3" && shortVersion("0.3.2 (abc 2024-01-01)") == "0.3.2" && shortVersion("") == nil, "plain versions")
+    // typescript-language-server: the global TypeScript next to the server, only when the project has none
+    let tsTmp = dir.appendingPathComponent("tsfb"), fm = FileManager.default
+    let gl = tsTmp.appendingPathComponent("g/lib/node_modules"), proj = tsTmp.appendingPathComponent("proj/sub")
+    for p in ["typescript-language-server/lib", "typescript/lib"] { try? fm.createDirectory(at: gl.appendingPathComponent(p), withIntermediateDirectories: true) }
+    try? fm.createDirectory(at: proj, withIntermediateDirectories: true)
+    try? fm.createDirectory(at: tsTmp.appendingPathComponent("g/bin"), withIntermediateDirectories: true)
+    fm.createFile(atPath: gl.appendingPathComponent("typescript-language-server/lib/cli.mjs").path, contents: Data())
+    fm.createFile(atPath: gl.appendingPathComponent("typescript/lib/tsserver.js").path, contents: Data())
+    let bin = tsTmp.appendingPathComponent("g/bin/typescript-language-server")
+    try? fm.createSymbolicLink(at: bin, withDestinationURL: gl.appendingPathComponent("typescript-language-server/lib/cli.mjs"))
+    let fb = LSPHub.tsserverFallback(exe: bin.path, root: proj)
+    precondition(fb.map { URL(fileURLWithPath: $0).resolvingSymlinksInPath() } == gl.appendingPathComponent("typescript/lib/tsserver.js").resolvingSymlinksInPath(), "global fallback: \(fb ?? "nil")")
+    let local = tsTmp.appendingPathComponent("proj/node_modules/typescript/lib")
+    try? fm.createDirectory(at: local, withIntermediateDirectories: true)
+    fm.createFile(atPath: local.appendingPathComponent("tsserver.js").path, contents: Data())
+    precondition(LSPHub.tsserverFallback(exe: bin.path, root: proj) == nil, "a parent folder's own TypeScript wins")
     print("status bar selftest ok")
 }
 

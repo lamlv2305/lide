@@ -81,6 +81,29 @@ final class LSPHub {
     /// Binary of the running server for cmd, nil when none was started.
     func exe(for cmd: String) -> String? { clients[cmd]?.exe }
     func version(for cmd: String) -> String? { clients[cmd]?.version }
+    func failure(for cmd: String) -> String? { clients[cmd]?.failure }
+
+    /// typescript-language-server needs a TypeScript. A project without one (here or in a parent folder)
+    /// gets the global install that sits next to the server's own, like VS Code falls back to its bundled one.
+    static func tsserverFallback(exe: String, root: URL) -> String? {
+        let fm = FileManager.default
+        var dir = root
+        while true {
+            if fm.fileExists(atPath: dir.appendingPathComponent("node_modules/typescript/lib/tsserver.js").path) { return nil }
+            let up = dir.deletingLastPathComponent()
+            if up.path == dir.path { break }
+            dir = up
+        }
+        var d = URL(fileURLWithPath: exe).resolvingSymlinksInPath()
+        while d.path != "/" {
+            d.deleteLastPathComponent()
+            if d.lastPathComponent == "node_modules" {
+                let t = d.appendingPathComponent("typescript/lib/tsserver.js")
+                return fm.fileExists(atPath: t.path) ? t.path : nil
+            }
+        }
+        return nil
+    }
 
     /// Stop the server for cmd and forget it; the caller attaches its docs again. Their diagnostics are dropped.
     func restart(_ cmd: String, files: [URL]) {
@@ -119,7 +142,9 @@ final class LSPHub {
                 setStatus(server.cmd, .notFound)
                 return
             }
-            let c = LSPClient(exe: exe, args: server.args, root: root, path: clean)
+            var opts: [String: Any] = [:]
+            if server.cmd == "typescript-language-server", let ts = LSPHub.tsserverFallback(exe: exe, root: root) { opts["tsserver"] = ["path": ts] }
+            let c = LSPClient(exe: exe, args: server.args, root: root, path: clean, options: opts)
             c.onStatus = { [weak self] s in self?.setStatus(server.cmd, s) }
             c.onDiagnostics = { [weak self] url, list in
                 self?.diagnostics[url] = list
@@ -187,7 +212,9 @@ final class LSPClient {
     }
 
     let exe: String // full path of the server binary, as found on PATH
-    private let args: [String], root: URL, path: [String]
+    private let args: [String], root: URL, path: [String], options: [String: Any]
+    private(set) var failure: String? // why it is down: the server's answer to initialize, or how it exited
+    private var lastError: String? // message of the latest error reply
     private var proc = Process()
     private var input = Pipe()
     private var gen = 0
@@ -207,8 +234,8 @@ final class LSPClient {
     private var latest: [String: Int] = [:] // request kind -> id of the one we still want
     private var verifyWork: [String: DispatchWorkItem] = [:]
 
-    init(exe: String, args: [String], root: URL, path: [String]) {
-        self.exe = exe; self.args = args; self.root = root; self.path = path
+    init(exe: String, args: [String], root: URL, path: [String], options: [String: Any] = [:]) {
+        self.exe = exe; self.args = args; self.root = root; self.path = path; self.options = options
         signal(SIGPIPE, SIG_IGN) // a dead server must not kill us on write
     }
 
@@ -243,7 +270,7 @@ final class LSPClient {
         p.terminationHandler = { [weak self] _ in DispatchQueue.main.async { self?.exited(gen: g) } }
         proc = p
         input = inp
-        do { try p.run() } catch { setStatus(.crashed); return }
+        do { try p.run() } catch { failure = error.localizedDescription; setStatus(.crashed); return }
 
         let tokenTypes = ["namespace", "type", "class", "enum", "interface", "struct", "typeParameter", "parameter",
                           "variable", "property", "enumMember", "event", "function", "method", "macro", "keyword",
@@ -252,7 +279,7 @@ final class LSPClient {
             "processId": Int(getpid()),
             "rootUri": root.absoluteString,
             "workspaceFolders": [["uri": root.absoluteString, "name": root.lastPathComponent]],
-            "initializationOptions": ["semanticTokens": true],
+            "initializationOptions": options.merging(["semanticTokens": true]) { a, _ in a },
             "capabilities": [
                 "general": ["positionEncodings": ["utf-16"]],
                 "workspace": ["configuration": true, "workspaceFolders": true],
@@ -274,6 +301,14 @@ final class LSPClient {
         ]
         request("initialize", params) { [weak self] res in
             guard let self, g == self.gen else { return }
+            guard res["capabilities"] != nil else { // refused: say why, and do not restart into the same answer
+                self.failure = self.lastError ?? "no answer to initialize"
+                self.restarts = 1
+                self.setStatus(.crashed)
+                if self.proc.isRunning { self.proc.terminate() }
+                return
+            }
+            self.failure = nil
             let caps = res["capabilities"] as? [String: Any]
             self.version = ((res["serverInfo"] as? [String: Any])?["version"] as? String).flatMap(shortVersion)
             let provider = caps?["semanticTokensProvider"] as? [String: Any]
@@ -320,6 +355,7 @@ final class LSPClient {
             start()
         } else {
             queued = []
+            if failure == nil { failure = "exited twice" }
             setStatus(.crashed)
         }
     }
@@ -538,7 +574,11 @@ final class LSPClient {
         } else if let id = msg["id"] as? Int {
             lock.lock(); let p = pending.removeValue(forKey: id); lock.unlock()
             guard let p else { return }
-            if let err = msg["error"] { trace("  lsp error: \(err)") }
+            if let err = msg["error"] {
+                trace("  lsp error: \(err)")
+                let m = (err as? [String: Any])?["message"] as? String ?? "\(err)"
+                DispatchQueue.main.async { if g == self.gen { self.lastError = m } } // lands before done below
+            }
             let r = p.decode(msg["result"])
             DispatchQueue.main.async { if g == self.gen { p.done(r) } }
         }
@@ -587,7 +627,7 @@ private func lspPlan(_ ext: String) -> (langId: String, server: (cmd: String, ar
                 "\nfunction lideCheckTarget() { return 1 }\n\nfunction lideCheckUse() { return lideCheckTarget() }\n", "\nconst lideBad = ;\n")
     case "rs":
         return ("rust", nil, "lide_check_target",
-                "\nfn lide_check_target() -> i32 { 1 }\n\nfn lide_check_use() -> i32 { lide_check_target() }\n", "\nfn lide_bad() { let _x: i32 = \"s\"; }\n")
+                "\nfn lide_check_target() -> i32 { 1 }\n\nfn lide_check_use() -> i32 { lide_check_target() }\n", "\nfn lide_bad() { lide_check_target(1); }\n")
     default: return nil
     }
 }
@@ -608,7 +648,16 @@ func lspCheck(_ path: String) -> Never {
     func cleanup() { try? fm.removeItem(at: scratch) }
     let dir = src.deletingLastPathComponent()
     let markers = ["go.mod", "go.sum", "package.json", "tsconfig.json", "Cargo.toml"]
-    var up = dir
+    // keep the file where it sits under the nearest project root (a crate wants src/main.rs, not main.rs next to Cargo.toml)
+    var base = dir
+    while base.path != "/", !markers.contains(where: { fm.fileExists(atPath: base.appendingPathComponent($0).path) }) { base = base.deletingLastPathComponent() }
+    if base.path == "/" { base = dir }
+    let rel = String(dir.path.dropFirst(base.path.count)).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+    let into = rel.isEmpty ? scratch : scratch.appendingPathComponent(rel)
+    try? fm.createDirectory(at: into, withIntermediateDirectories: true)
+    let nm = base.appendingPathComponent("node_modules")
+    if fm.fileExists(atPath: nm.path) { try? fm.createSymbolicLink(at: scratch.appendingPathComponent("node_modules"), withDestinationURL: nm) } // the project's own TypeScript, read only
+    var up = base
     while up.path != "/" {
         for m in markers where fm.fileExists(atPath: up.appendingPathComponent(m).path) && !fm.fileExists(atPath: scratch.appendingPathComponent(m).path) {
             try? fm.copyItem(at: up.appendingPathComponent(m), to: scratch.appendingPathComponent(m))
@@ -616,14 +665,14 @@ func lspCheck(_ path: String) -> Never {
         up = up.deletingLastPathComponent()
     }
     for f in ((try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey])) ?? []).prefix(100)
-    where !f.lastPathComponent.hasPrefix(".") && f != src && !fm.fileExists(atPath: scratch.appendingPathComponent(f.lastPathComponent).path) {
+    where !f.lastPathComponent.hasPrefix(".") && f != src && !fm.fileExists(atPath: into.appendingPathComponent(f.lastPathComponent).path) {
         let v = try? f.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
-        if v?.isRegularFile == true, (v?.fileSize ?? 0) < 1_000_000 { try? fm.copyItem(at: f, to: scratch.appendingPathComponent(f.lastPathComponent)) }
+        if v?.isRegularFile == true, (v?.fileSize ?? 0) < 1_000_000 { try? fm.copyItem(at: f, to: into.appendingPathComponent(f.lastPathComponent)) }
     }
     if plan.langId == "go", !fm.fileExists(atPath: scratch.appendingPathComponent("go.mod").path) {
         try? "module lidecheck\n\ngo 1.21\n".write(to: scratch.appendingPathComponent("go.mod"), atomically: true, encoding: .utf8)
     }
-    let url = scratch.appendingPathComponent(src.lastPathComponent)
+    let url = into.appendingPathComponent(src.lastPathComponent)
     let text = orig + plan.helper
     try? text.write(to: url, atomically: true, encoding: .utf8)
 
@@ -664,7 +713,14 @@ func lspCheck(_ path: String) -> Never {
     // no client.edit here: the Doc feeds every storage edit to its client itself (didProcessEditing)
     let plantedLine = LSPLineIndex(text as NSString).position(at).line + 1 // bad starts with a newline; errors already in the file do not count
     let isPlanted: (LSPDiagnostic) -> Bool = { $0.severity == 1 && $0.range.start.line >= plantedLine }
-    let gotDiag = lspWait(30) { diags.contains(where: isPlanted) }
+    var gotDiag = false
+    for _ in 0..<6 where !gotDiag { // keep typing: rust-analyzer skips edits made while it still loads the workspace
+        gotDiag = lspWait(5) { diags.contains(where: isPlanted) }
+        if !gotDiag, let ts = d.textView.textStorage {
+            ts.replaceCharacters(in: NSRange(location: ts.length, length: 0), with: " ")
+            ts.replaceCharacters(in: NSRange(location: ts.length - 1, length: 1), with: "")
+        }
+    }
     let first = diags.first(where: isPlanted)
     report("diagnostics", gotDiag, gotDiag ? "\(diags.count) total, first error line \(first!.range.start.line + 1): \(first!.message.prefix(60))" : "no error published in 30 s")
     _ = lspWait(1.2) { false } // let the verify pass run
