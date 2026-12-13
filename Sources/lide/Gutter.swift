@@ -57,7 +57,7 @@ final class Gutter: NSRulerView {
     /// Wide enough for the biggest line number.
     func updateThickness() {
         guard let d = doc else { return }
-        let digits = max(3, String(d.starts.count).count)
+        let digits = max(3, String(max(d.starts.count, d.expectedLines)).count) // never narrower than the guess: a width change relayouts
         let w = ("8" as NSString).size(withAttributes: [.font: numberFont]).width
         let t = (CGFloat(digits) * w + 24).rounded()
         if t != ruleThickness, let sv = scrollView {

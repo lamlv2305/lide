@@ -1423,7 +1423,9 @@ func reviewSelfTest() {
     area.open(make("big.txt", big))
     d = area.current!
     precondition(d.large, "over 8 MB")
+    let gutterAtOpen = d.gutter?.ruleThickness
     spin(60) { d.loaded }
+    precondition(d.expectedLines > 0 && d.gutter?.ruleThickness == gutterAtOpen, "gutter sized for the whole file at open, no widening mid-load: \(String(describing: gutterAtOpen)) -> \(String(describing: d.gutter?.ruleThickness))")
     area.showFind()
     area.findBar.set(query: "the")
     area.runFind()

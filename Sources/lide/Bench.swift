@@ -6,7 +6,8 @@ import AppKit
 /// Pings the main queue every ms from a thread; the slowest answer is the longest main-thread stall.
 final class StallMeter {
     private let lock = NSLock()
-    private var running = true, worst = 0.0
+    private var running = true, worst = 0.0, resetAt = 0.0
+
     var max: Double { lock.lock(); defer { lock.unlock() }; return worst }
 
     init() {
@@ -15,13 +16,17 @@ final class StallMeter {
                 lock.lock(); let go = running; lock.unlock()
                 if !go { return }
                 let sent = Bench.now()
-                DispatchQueue.main.async { [self] in lock.lock(); worst = Swift.max(worst, Bench.now() - sent); lock.unlock() }
+                DispatchQueue.main.async { [self] in
+                    lock.lock(); defer { lock.unlock() }
+                    let l = Bench.now() - sent
+                    if sent >= resetAt, l > worst { worst = l } // a ping queued before reset() measured the work before it
+                }
                 usleep(1000)
             }
         }
     }
 
-    func reset() { lock.lock(); worst = 0; lock.unlock() }
+    func reset() { lock.lock(); worst = 0; resetAt = Bench.now(); lock.unlock() }
 
     func stop() { lock.lock(); running = false; lock.unlock() }
 }
@@ -83,6 +88,9 @@ enum Bench {
         let colors = now() - t0 // first colors for a language with a grammar
         spin(until: { false }, for: 0.03) // the ping queued behind the first chunk lands here, not in the slices below
         stall.reset()
+        spin(until: { doc!.loaded }, for: 0.2) // AppKit settles the first screen in here (layout, gutter), once per open
+        let settle = stall.max
+        stall.reset()
         spin { doc!.loaded }
         loaded = now() - t0
         stall.stop()
@@ -96,7 +104,8 @@ enum Bench {
         print(String(format: "load-done ms: %.0f", loaded))
         if doc!.hasGrammar { print(String(format: "ts first colors ms: %.0f", colors)) }
         print(String(format: "first-chunk block ms: %.0f", firstStall))
-        print(String(format: "max stall after first chunk ms: %.0f", stall.max))
+        print(String(format: "first-screen settle stall ms: %.0f", settle))
+        print(String(format: "max stall while streaming ms: %.0f", stall.max))
         print("line starts match a full rescan: \(doc!.starts == lineStarts(doc!.textView.string))")
         print("chars: \(doc!.textView.textStorage!.length)")
         exit(0)

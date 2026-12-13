@@ -45,6 +45,7 @@ final class Doc: NSObject, NSTextStorageDelegate {
     var hasBOM = false // the file began with a UTF-8 byte order mark: decoding drops it, save writes it back
     var crlf = false // the first line break in the file is \r\n: typed and pasted text gets \r\n too
     var indentOverride: (tabs: Bool, step: Int)? // picked in the status bar; beats detection and settings
+    var expectedLines = 0 // streamed files: line count guessed from the first chunk, so the gutter is wide enough at once
     var readOnlyReason: String? // not valid UTF-8, read error, over the size cap: shown, never edited or saved
     var onDisk: DiskStamp? // size and mtime when the file was opened (or last saved): save asks if the disk moved on
     let syntax = SyntaxState()
@@ -470,6 +471,8 @@ final class EditorArea: NSObject, NSTextViewDelegate {
         let t1 = Date()
         let d = Doc(url: url, text: text as String)
         d.large = size > Doc.largeBytes
+        // each gutter widening mid-load cost ~60 ms on main (100 MB file): size it for the whole file now
+        if !whole, firstEnd > 0 { d.expectedLines = Int(Double(d.starts.count) * Double(size) / Double(firstEnd) * 1.1); d.gutter?.updateThickness() }
         d.onDisk = stamp
         d.textView.setSelectedRange(NSRange(location: 0, length: 0)) // open at the top, not after the text that was set
         d.textView.scrollRangeToVisible(NSRange(location: 0, length: 0))
