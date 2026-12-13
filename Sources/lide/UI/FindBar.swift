@@ -11,6 +11,9 @@ final class FlatButton: StyledView {
     var onClick: () -> Void = {}
     private var hovering = false
 
+    // made once: building this weighted system font on every draw crashed CoreText about 1 run in 30 (nil in ApplyFont)
+    private static let titleFont = NSFont.monospacedSystemFont(ofSize: 11.5, weight: .medium)
+
     override var acceptsFirstResponder: Bool { false }
     override func draw(_ dirty: NSRect) {
         let p = pal, r = bounds.insetBy(dx: 1, dy: 1)
@@ -20,8 +23,8 @@ final class FlatButton: StyledView {
         if !symbol.isEmpty, let img = Style.symbol(symbol, 11, c, weight: .semibold) {
             let s = img.size; img.draw(in: NSRect(x: bounds.midX - s.width / 2, y: bounds.midY - s.height / 2, width: s.width, height: s.height))
         } else {
-            let f = NSFont.monospacedSystemFont(ofSize: 11.5, weight: .medium)
-            let w = NSAttributedString(string: title, attributes: [.font: f]).size().width
+            let f = Self.titleFont
+            let w = ceil((title as NSString).size(withAttributes: [.font: f]).width)
             Style.text(title, x: bounds.midX - w / 2, midY: bounds.midY, font: f, color: c)
         }
     }
