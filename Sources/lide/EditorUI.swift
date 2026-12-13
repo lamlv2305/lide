@@ -1585,6 +1585,21 @@ func statusBarSelfTest() {
     let t = open("b.ts", Data([0xEF, 0xBB, 0xBF]) + Data("function f() {\r\n  return 1\r\n}\r\n".utf8))
     st = area.statusInfo()
     precondition(t.crlf && st.indent == "Spaces: 2" && st.encoding == "UTF-8 with BOM" && st.eol == "CRLF" && st.lang == "TypeScript", "ts file: \(st)")
+    // Enter and paste keep the file's line endings: CRLF in, CRLF out; CRLF pasted into an LF file becomes LF
+    let ret = (t.ns as String as NSString).range(of: "return 1")
+    t.textView.setSelectedRange(NSRange(location: NSMaxRange(ret), length: 0))
+    _ = area.textView(t.textView, doCommandBy: #selector(NSResponder.insertNewline(_:)))
+    let pb = NSPasteboard(name: .init("lide-selftest-\(getpid())"))
+    pb.clearContents(); pb.setString("a\nb", forType: .string)
+    _ = t.textView.readSelection(from: pb, type: .string)
+    let tt = t.ns as String
+    precondition(tt == "function f() {\r\n  return 1\r\n  a\r\nb\r\n}\r\n", "CRLF kept: \(tt.debugDescription)")
+    area.show(g)
+    pb.clearContents(); pb.setString("// p\r\n// q\r\n", forType: .string)
+    g.textView.setSelectedRange(NSRange(location: 0, length: 0))
+    _ = g.textView.readSelection(from: pb, type: .string)
+    precondition((g.ns as String).hasPrefix("// p\n// q\npackage") && !(g.ns as String).contains("\r"), "LF file gets LF: \((g.ns as String).prefix(20).debugDescription)")
+    pb.releaseGlobally()
 
     // narrow bar: encoding, then line endings, then indent go first; position, language and LSP stay
     let bar = StatusBar(frame: NSRect(x: 0, y: 0, width: 1000, height: Style.statusH))

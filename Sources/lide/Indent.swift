@@ -160,6 +160,27 @@ final class EditorTextView: NSTextView {
         return super.validateMenuItem(item)
     }
 
+    /// Text typed, pasted or dropped takes the file's line endings (a CRLF file stays CRLF).
+    static func lineEndings(_ s: String, crlf: Bool) -> String {
+        guard s.contains("\n") || s.contains("\r\n") else { return s }
+        let lf = s.replacingOccurrences(of: "\r\n", with: "\n")
+        return crlf ? lf.replacingOccurrences(of: "\n", with: "\r\n") : lf
+    }
+
+    override func insertText(_ string: Any, replacementRange: NSRange) {
+        guard let d = doc else { return super.insertText(string, replacementRange: replacementRange) }
+        if let s = string as? String { super.insertText(Self.lineEndings(s, crlf: d.crlf), replacementRange: replacementRange) }
+        else if let a = string as? NSAttributedString { super.insertText(Self.lineEndings(a.string, crlf: d.crlf), replacementRange: replacementRange) }
+        else { super.insertText(string, replacementRange: replacementRange) }
+    }
+
+    /// Paste and drop: plain text through insertText, so it gets the line endings and one undo step.
+    override func readSelection(from pboard: NSPasteboard, type: NSPasteboard.PasteboardType) -> Bool {
+        guard doc != nil, type == .string, let s = pboard.string(forType: .string) else { return super.readSelection(from: pboard, type: type) }
+        insertText(s, replacementRange: selectedRange())
+        return true
+    }
+
     override func keyDown(with e: NSEvent) {
         if onKey?(e) == true { return }
         super.keyDown(with: e)
