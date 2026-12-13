@@ -35,6 +35,8 @@ final class Doc: NSObject, NSTextStorageDelegate {
     private(set) var edits = 0 // bumps on every text change
     private var startsCache: (edits: Int, starts: [Int])?
     var base: [Int]? // line hashes of git's staged copy; nil = not in git
+    var baseLines: [String]? // and its lines, to revert a change
+    var gutterMenu: ((Int) -> NSMenu?)? // a click on a change bar at this line
     var marks = LineMarks()
     var gutter: Gutter?
     var placed = false // shown at least once
@@ -536,8 +538,10 @@ final class EditorArea: NSObject, NSTextViewDelegate {
         DispatchQueue.global(qos: .utility).async {
             let text = GitStatus.stagedText(url)
             let hashes = text.map(hashLines)
+            let lines = text.map { $0.split(omittingEmptySubsequences: false, whereSeparator: { $0 == "\n" || $0 == "\r\n" }).map(String.init) }
             DispatchQueue.main.async {
                 d.base = hashes
+                d.baseLines = lines
                 self.diffMarks(d)
             }
         }

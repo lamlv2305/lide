@@ -73,6 +73,17 @@ final class Gutter: NSRulerView {
         d.fitWidth()
     }
 
+    /// A click on a change bar: what git had there, and Revert.
+    override func mouseDown(with e: NSEvent) {
+        guard let d = doc else { return }
+        let tv = d.textView
+        let i = tv.characterIndexForInsertion(at: tv.convert(convert(e.locationInWindow, from: nil), from: self))
+        let line = Doc.lineIndex(d.starts, min(i, d.ns.length))
+        guard d.marks.added.contains(line) || d.marks.modified.contains(line) || d.marks.deleted.contains(line),
+              let m = d.gutterMenu?(line) else { return }
+        m.popUp(positioning: nil, at: convert(e.locationInWindow, from: nil), in: self)
+    }
+
     override func drawHashMarksAndLabels(in rect: NSRect) {
         Theme.background.setFill()
         bounds.fill()
@@ -160,6 +171,24 @@ func lineDiff(_ a: [Int], _ b: [Int]) -> LineMarks {
         bi = mb + 1
     }
     return marks
+}
+
+/// Changed blocks: git's lines (a) and the editor's lines (b) that replace them. An empty cur range is a deletion before that line.
+func lineHunks(_ a: [Int], _ b: [Int]) -> [(base: Range<Int>, cur: Range<Int>)] {
+    var p = 0
+    while p < a.count && p < b.count && a[p] == b[p] { p += 1 }
+    var s = 0
+    while s < a.count - p && s < b.count - p && a[a.count - 1 - s] == b[b.count - 1 - s] { s += 1 }
+    let A = Array(a[p..<(a.count - s)]), B = Array(b[p..<(b.count - s)])
+    guard !A.isEmpty || !B.isEmpty else { return [] }
+    guard let matches = myersMatches(A, B, maxD: 1000) else { return [(p..<(a.count - s), p..<(b.count - s))] } // too many changes: one block
+    var out: [(Range<Int>, Range<Int>)] = [], ai = 0, bi = 0
+    for (ma, mb) in matches + [(A.count, B.count)] {
+        if ma > ai || mb > bi { out.append(((p + ai)..<(p + ma), (p + bi)..<(p + mb))) }
+        ai = ma + 1
+        bi = mb + 1
+    }
+    return out
 }
 
 /// Myers diff: the matching (aIndex, bIndex) pairs, or nil if more than maxD edits.

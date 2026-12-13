@@ -462,6 +462,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     func applicationDidBecomeActive(_ n: Notification) { git.refresh(); editor.checkAllDisk() }
 
     @objc func save(_ sender: Any?) { editor.saveCurrent() }
+    @objc func revertChange(_ sender: Any?) { editor.revertAtCaret() }
     @objc func closeTab(_ sender: Any?) { editor.closeCurrent() }
     @objc func nextTab(_ sender: Any?) { editor.cycle(1) }
 
@@ -561,6 +562,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             item("Duplicate Line Up", #selector(EditorTextView.duplicateLineUp(_:)), up, [.option, .shift]),
             item("Duplicate Line Down", #selector(EditorTextView.duplicateLineDown(_:)), down, [.option, .shift]),
             item("Format Document", #selector(formatDocument(_:)), "f", [.option, .shift]),
+            item("Revert Change", #selector(revertChange(_:)), "z", [.command, .option]),
             .separator(),
             item("Add Next Occurrence", #selector(EditorTextView.addNextOccurrence(_:)), "d"),
             item("Select All Occurrences", #selector(EditorTextView.selectAllOccurrences(_:)), "l", [.command, .shift]),

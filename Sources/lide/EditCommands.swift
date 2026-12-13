@@ -430,4 +430,33 @@ func editCommandsSelfTest() {
     (d, tv) = open("t.md", "line  \nnext")
     area.saveCurrent()
     precondition(tv.string == "line  \nnext\n", "markdown keeps trailing spaces")
+    Prefs.trimTrailingWhitespace = false; Prefs.insertFinalNewline = false
+
+    // revert a git change: git's copy set by hand (lines and hashes, as loadBase does)
+    var gitCase = 0
+    func reverts(_ base: String, _ cur: String, line: Int, crlf: Bool = false) -> String {
+        gitCase += 1
+        let (d, tv) = open("g\(gitCase).go", cur)
+        d.crlf = crlf
+        d.baseLines = base.split(omittingEmptySubsequences: false, whereSeparator: { $0 == "\n" || $0 == "\r\n" }).map(String.init)
+        d.base = hashLines(base)
+        precondition(area.revertHunk(d, line: line), "a change at line \(line) of \(cur.debugDescription)")
+        return tv.string
+    }
+    precondition(reverts("a\nb\nc\n", "a\nB\nc\n", line: 1) == "a\nb\nc\n", "modified line")
+    precondition(reverts("a\nb\nc\n", "a\nx\ny\nb\nc\n", line: 2) == "a\nb\nc\n", "added lines removed")
+    precondition(reverts("a\nb\nc\n", "a\nc\n", line: 1) == "a\nb\nc\n", "deleted line put back")
+    precondition(reverts("a\nb", "a\nB", line: 1) == "a\nb", "last line without a break")
+    precondition(reverts("a\nb", "a", line: 0) == "a\nb", "deleted at the very end")
+    precondition(reverts("a\r\nb\r\nc\r\n", "a\r\nB\r\nc\r\n", line: 1, crlf: true) == "a\r\nb\r\nc\r\n", "CRLF")
+    (d, tv) = open("h.go", "a\nB\nc\nd\nE\n")
+    d.baseLines = ["a", "b", "c", "d", "e", ""]; d.base = hashLines("a\nb\nc\nd\ne\n")
+    precondition(area.hunk(d, line: 2) == nil, "no change at an unchanged line")
+    let m = area.hunkMenu(d, line: 4)!
+    precondition(m.items.map(\.title) == ["Before:", "e", "", "Revert Change"], "menu shows git's lines: \(m.items.map(\.title))")
+    (m.items.last as! ActionItem).performAction()
+    precondition(tv.string == "a\nB\nc\nd\ne\n", "menu reverts only its block")
+    spin(0.02)
+    d.undo.undo()
+    precondition(tv.string == "a\nB\nc\nd\nE\n", "revert is one undo step")
 }

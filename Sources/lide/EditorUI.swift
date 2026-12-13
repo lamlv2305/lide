@@ -174,6 +174,7 @@ final class ActionItem: NSMenuItem {
     }
     required init(coder: NSCoder) { fatalError() }
     @objc private func fire() { run() }
+    func performAction() { run() } // tests
 }
 
 // MARK: EditorArea: wiring
@@ -215,6 +216,62 @@ extension EditorArea {
         }
         tv.onCmdClick = { [weak self] i in self?.goToDefinition(at: i); return true }
         tv.onHover = { [weak self] i in self?.hoverMoved(i) }
+        d.gutterMenu = { [weak self, weak d] line in d.flatMap { self?.hunkMenu($0, line: line) } }
+    }
+
+    // MARK: git changes
+
+    /// The changed block at a line: a block of new or changed lines that holds it, or lines deleted just above it.
+    func hunk(_ d: Doc, line: Int) -> (base: Range<Int>, cur: Range<Int>)? {
+        guard let base = d.base else { return nil }
+        let cur = hashLines(d.textView.string)
+        return lineHunks(base, cur).first { $0.cur.isEmpty ? min($0.cur.lowerBound, cur.count - 1) == line : $0.cur.contains(line) }
+    }
+
+    /// Put git's lines back for the block at line. One undo step.
+    @discardableResult
+    func revertHunk(_ d: Doc, line: Int) -> Bool {
+        guard let h = hunk(d, line: line), let old = d.baseLines else { return false }
+        let s = d.starts, eol = d.crlf ? "\r\n" : "\n", n = d.ns.length
+        let start = h.cur.lowerBound < s.count ? s[h.cur.lowerBound] : n
+        let end = h.cur.upperBound < s.count ? s[h.cur.upperBound] : n
+        let lines = old[h.base]
+        var text: String
+        if h.cur.isEmpty, h.cur.lowerBound >= s.count { // deleted after the last line, which has no break
+            text = eol + lines.joined(separator: eol)
+        } else {
+            text = lines.map { $0 + eol }.joined()
+            if h.cur.upperBound >= s.count, h.base.upperBound >= old.count, !text.isEmpty { text.removeLast() } // the file's last line has no break ("\r\n" is one Character)
+        }
+        guard applyEdits(d.textView, [(NSRange(location: start, length: end - start), text)]) else { return false }
+        d.textView.setSelectedRange(NSRange(location: start, length: 0))
+        return true
+    }
+
+    func revertAtCaret() {
+        guard let d = current else { return }
+        if !revertHunk(d, line: Doc.lineIndex(d.starts, d.textView.selectedRange().location)) { NSSound.beep() }
+    }
+
+    func hunkMenu(_ d: Doc, line: Int) -> NSMenu? {
+        guard let h = hunk(d, line: line), let old = d.baseLines else { return nil }
+        let m = NSMenu()
+        let shown = old[h.base].prefix(12)
+        if shown.isEmpty {
+            m.addItem(withTitle: "Added lines: git has nothing here", action: nil, keyEquivalent: "").isEnabled = false
+        } else {
+            m.addItem(withTitle: h.cur.isEmpty ? "Deleted here:" : "Before:", action: nil, keyEquivalent: "").isEnabled = false
+            for l in shown {
+                let i = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+                i.attributedTitle = NSAttributedString(string: l.isEmpty ? " " : String(l.prefix(120)), attributes: [.font: Style.mono])
+                i.isEnabled = false
+                m.addItem(i)
+            }
+            if h.base.count > shown.count { m.addItem(withTitle: "… \(h.base.count - shown.count) more lines", action: nil, keyEquivalent: "").isEnabled = false }
+        }
+        m.addItem(.separator())
+        m.addItem(ActionItem("Revert Change") { [weak self, weak d] in if let self, let d { self.revertHunk(d, line: line) } })
+        return m
     }
 
     // contract for the command palette
