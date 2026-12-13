@@ -103,7 +103,7 @@ final class Gutter: NSRulerView {
             ])
             let s = label.size()
             label.draw(at: NSPoint(x: ruleThickness - 14 - s.width, y: y + (r.height - s.height) / 2))
-            let bar = NSRect(x: ruleThickness - 6, y: y, width: 3, height: r.height)
+            let bar = NSRect(x: ruleThickness - 6, y: y, width: 3, height: d.lineHeight(line, first: r))
             if let sev = diagSev[line] { // diagnostic dot, left of the number
                 pal.severity(sev).setFill()
                 NSBezierPath(ovalIn: NSRect(x: 7, y: y + (r.height - 6) / 2, width: 6, height: 6)).fill()
@@ -120,6 +120,17 @@ final class Gutter: NSRulerView {
             }
             line += 1
         }
+    }
+}
+
+extension Doc {
+    /// Height of a whole line from its first row: more than one row when word wrap broke it.
+    func lineHeight(_ line: Int, first: NSRect) -> CGFloat {
+        let s = starts, len = ns.length
+        guard Prefs.wordWrap, line < s.count, s[line] < len, let lm = textView.layoutManager else { return first.height }
+        let last = (line + 1 < s.count ? s[line + 1] : len) - 1 // the newline sits on the last row
+        guard last > s[line] else { return first.height }
+        return lm.lineFragmentRect(forGlyphAt: lm.glyphIndexForCharacter(at: last), effectiveRange: nil).maxY - first.minY
     }
 }
 

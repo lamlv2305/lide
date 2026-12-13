@@ -1550,6 +1550,9 @@ func indentBlockSelfTest() {
     var rows = 0, g = lm.glyphRange(forCharacterRange: (d.ns as NSString).lineRange(for: longLine), actualCharacterRange: nil)
     lm.enumerateLineFragments(forGlyphRange: g) { _, _, _, _, _ in rows += 1 }
     precondition(rows > 1, "long line wraps: \(rows) rows")
+    let li = Doc.lineIndex(d.starts, longLine.location)
+    let row1 = lm.lineFragmentRect(forGlyphAt: lm.glyphIndexForCharacter(at: d.starts[li]), effectiveRange: nil)
+    precondition(abs(d.lineHeight(li, first: row1) - CGFloat(rows) * row1.height) < 1, "bars and guides cover all \(rows) rows: \(d.lineHeight(li, first: row1))")
     Prefs.wordWrap = false
     area.applyFont()
     precondition(tv.frame.width > fill && d.scroll.hasHorizontalScroller, "no wrap: wide view again")

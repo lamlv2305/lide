@@ -233,8 +233,9 @@ final class EditorTextView: NSTextView {
             let c = cols[i - lo]
             guard c > 0 else { continue }
             let lr = lm.lineFragmentRect(forGlyphAt: lm.glyphIndexForCharacter(at: starts[i]), effectiveRange: nil)
+            let h = d.lineHeight(i, first: lr) // through every row of a wrapped line
             for col in stride(from: 0, to: c, by: step) {
-                NSRect(x: (x0 + CGFloat(col) * d.charWidth).rounded(), y: lr.minY + o.y, width: 1, height: lr.height).fill()
+                NSRect(x: (x0 + CGFloat(col) * d.charWidth).rounded(), y: lr.minY + o.y, width: 1, height: h).fill()
             }
         }
     }
