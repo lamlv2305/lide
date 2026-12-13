@@ -25,7 +25,14 @@ jobs:
         timeout-minutes: 10 # the self test takes seconds: a hang is a bug, not slowness
         run: |
           swift build -c release
-          .build/release/lide --selftest
+          .build/release/lide --selftest & pid=$!
+          for _ in $(seq 180); do kill -0 $pid 2>/dev/null || break; sleep 1; done
+          if kill -0 $pid 2>/dev/null; then # stuck: show where, then fail
+            sample $pid 2 -file hang.txt >/dev/null 2>&1; kill -9 $pid
+            awk '/Call graph/,/Total number/' hang.txt | grep -A60 main-thread | sed 's/\[0x[0-9a-f]*\]//' | cut -c1-160
+            exit 1
+          fi
+          wait $pid
 
       - name: Build the app (Apple silicon + Intel)
         run: |
