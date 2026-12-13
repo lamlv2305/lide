@@ -1,6 +1,6 @@
 # Brief: lide fast IDE
 Read this first. Open other code only when this does not answer your question.
-Spec: spec.md (same folder). Repo: /Volumes/T9/code/lide. Branch: feat/fast-ide.
+Spec: spec.md (same folder). Repo: ~/Documents/solo/lide (was /Volumes/T9/code/lide). Branch: merged to main 2026-12-13, feat/fast-ide deleted.
 
 ## Files (Sources/lide/)
 - main.swift: AppDelegate, window (NSSplitView tree | editor, :51-66), CLI flags (:15 --selftest, :16 --lsp-check, --edit-check, --search-check, --snap, --trace), menus (:361).
@@ -67,12 +67,17 @@ Layout: unified title bar (traffic lights inside, project name + git branch), le
 
 ## Merged in B3
 - EditorUI.swift (t6a): EditorArea.onStatus, showFind, findNext, findPrevious, goToDefinition, showHover, triggerCompletion, closeTab, nextTab, prevTab, openFile(_:select:), runUICheck(path:) -> Int32, editorUISelfTest. Squiggles = temp attribute + custom draw in EditorTextView. Find has no replace.
+## After the merge (2026-12-13)
+- Settings.swift: sidebar SettingsWindow (Editor incl. indent rows + word wrap, Appearance, Language Servers with install commands); `show(_ section:)`, `reload()`. Prefs.wordWrap in Indent.swift.
+- Status bar: StatusInfo (position, indent, encoding, eol, lang, lsp + lspLook); `StatusBar.onClick(Click) -> NSMenu?` for .position (Go to Line, Ctrl-G), .indent, .eol, .lsp. Menus built by EditorArea.indentMenu/eolMenu/lspMenu (EditorUI.swift).
+- Per-doc: Doc.crlf (typed/pasted text follows it, EditorTextView.insertText/readSelection), Doc.indentOverride, mutable Doc.lang (EditorArea.setLanguage), SyntaxState.reset()/gen.
+- LSPHub.find/exe(for:)/version(for:)/restart(_:files:); EditorArea.restartServer. indentBlock (Tab/Shift-Tab on blocks) in Indent.swift.
 - Chrome (t6b): UI/Chrome.swift RootView (TitleBar | ChromeSplit | StatusBar), PaletteHost, AppDelegate.extraCommands (title, hint, run), rootView.status.info, Render.swift --render <dir> <project> [file].
 
 ## Commands
 - Build: `swift build 2>&1 | tail -30` (release: `swift build -c release`).
 - Tests: `.build/debug/lide --selftest` -> prints "selftest ok" (precondition crash = fail). Add new checks to selfTest or a function it calls.
-- LSP: `.build/debug/lide --lsp-check <file.go>` (needs gopls on PATH; installed at /Volumes/T9/cache/go/bin/gopls). rust-analyzer / typescript-language-server NOT installed; do not install.
+- LSP: `.build/debug/lide --lsp-check <file.go>` (needs gopls on PATH; here ~/go/bin/gopls). rust-analyzer / typescript-language-server NOT installed; do not install.
 - Benches (after t1): `.build/release/lide --bench-open <file>`, `--bench-edit <file>`. Fixtures: `scripts/gen-fixtures.sh <dir>`; put fixtures in a scratch dir, never in the repo.
 - App bundle: `./make-app.sh`.
 
