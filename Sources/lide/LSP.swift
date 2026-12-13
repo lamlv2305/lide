@@ -94,11 +94,11 @@ final class LSPHub {
     /// gets the global install that sits next to the server's own, like VS Code falls back to its bundled one.
     static func tsserverFallback(exe: String, root: URL) -> String? {
         let fm = FileManager.default
-        var dir = root
+        var dir = root.standardizedFileURL.path as NSString // string walk: on macOS 15 Foundation the URL parent of "/" is "/..", forever
         while true {
-            if fm.fileExists(atPath: dir.appendingPathComponent("node_modules/typescript/lib/tsserver.js").path) { return nil }
-            let up = dir.deletingLastPathComponent()
-            if up.path == dir.path { break }
+            if fm.fileExists(atPath: dir.appendingPathComponent("node_modules/typescript/lib/tsserver.js")) { return nil }
+            let up = dir.deletingLastPathComponent as NSString
+            if up.length == 0 || up == dir { break }
             dir = up
         }
         var d = URL(fileURLWithPath: exe).resolvingSymlinksInPath()
