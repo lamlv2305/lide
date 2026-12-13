@@ -197,7 +197,7 @@ extension EditorTextView {
     private var eol: String { doc?.crlf == true ? "\r\n" : "\n" }
 
     @objc func toggleComment(_ sender: Any?) {
-        guard let marker = doc?.lang?.pack.lineComment else { NSSound.beep(); return }
+        guard let marker = doc?.lineComment else { NSSound.beep(); return }
         let s = textStorage!.mutableString as NSString, sel = selectedRange()
         let edits = LineEdit.toggleComment(s, sel, marker: marker).sorted { $0.0.location < $1.0.location }
         guard applyEdits(self, edits) else { return }

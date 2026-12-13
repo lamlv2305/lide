@@ -46,6 +46,17 @@ lide uses the servers already on your `PATH`; it does not download anything. Ins
 | JavaScript, TypeScript | `npm install -g typescript typescript-language-server` |
 | YAML | `npm install -g yaml-language-server` |
 
+To add servers for other file types, or to replace a built-in one, list them in `~/.config/lide/servers.json` (Settings > Language Servers > Edit servers.json). lide reloads the file when you save it.
+
+```json
+[
+  { "name": "Protobuf", "extensions": ["proto"], "command": "buf", "args": ["lsp", "serve"], "languageId": "proto", "lineComment": "//" },
+  { "name": "Kotlin", "extensions": ["kt", "kts"], "command": "kotlin-lsp", "args": ["--stdio"], "languageId": "kotlin", "lineComment": "//" }
+]
+```
+
+`command` is a name on your `PATH` or a full path. `name`, `args` and `lineComment` are optional. New file types get colors from the server only, since lide has no grammar for them.
+
 Search needs [ripgrep](https://github.com/BurntSushi/ripgrep) (`brew install ripgrep`).
 
 A folder must be trusted before lide starts a language server in it.

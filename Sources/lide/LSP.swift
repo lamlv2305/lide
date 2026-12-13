@@ -52,7 +52,7 @@ final class LSPHub {
     /// .restricted when the doc has a server but its folder (or the workspace) is not trusted; else the server's status.
     /// (A separate type: adding a case to LSPStatus would break the exhaustive switch in EditorUI.statusInfo.)
     func status(for d: Doc) -> LSPDocStatus? {
-        guard let cmd = d.lang?.server?.cmd else { return nil }
+        guard let cmd = d.server?.cmd else { return nil }
         guard allowed(d.url) else { return .restricted }
         return statuses[cmd].map { .server($0) }
     }
@@ -81,12 +81,17 @@ final class LSPHub {
 
     /// Full path of a server binary on the sanitized PATH; nil if missing or PATH isn't known yet.
     func find(_ cmd: String) -> String? {
+        if cmd.contains("/") { // a full path from servers.json
+            let p = (cmd as NSString).expandingTildeInPath
+            return FileManager.default.isExecutableFile(atPath: p) ? p : nil
+        }
         guard let path else { return nil }
         return sanitizePath(path, root: root).lazy.map { $0 + "/" + cmd }.first(where: FileManager.default.isExecutableFile)
     }
 
     /// Binary of the running server for cmd, nil when none was started.
     func exe(for cmd: String) -> String? { clients[cmd]?.exe }
+    func client(_ cmd: String) -> LSPClient? { clients[cmd] }
     func version(for cmd: String) -> String? { clients[cmd]?.version }
     func failure(for cmd: String) -> String? { clients[cmd]?.failure }
 
@@ -132,7 +137,7 @@ final class LSPHub {
 
     /// server/langId override what the Doc's Lang says (for files Lang does not know yet).
     func attach(_ d: Doc, server: (cmd: String, args: [String])? = nil, langId: String? = nil) {
-        guard let server = server ?? d.lang?.server, let root else { return }
+        guard let server = server ?? d.server, let root else { return }
         guard allowed(d.url) else {
             d.lsp = nil
             restricted.removeAll { $0.doc == nil || $0.doc === d }
@@ -404,7 +409,7 @@ final class LSPClient {
     }
 
     func open(_ d: Doc, langId: String? = nil) {
-        guard let id = langId ?? d.lang?.lspId else { return }
+        guard let id = langId ?? d.lspId else { return }
         let text = d.textView.string as NSString // taken now, so edits queued after this line apply on top of it
         openDoc(url: d.url, langId: id, text: text, version: d.version, snapshot: { [weak d] in d.map { $0.textView.string as NSString } }, doc: d)
     }
@@ -781,7 +786,7 @@ func lspCheck(_ path: String) -> Never {
     hub.reset(root: scratch)
     LSPHub.trustForThisRun(scratch)
     let d = Doc(url: url, text: text)
-    guard let server = plan.server ?? d.lang?.server else { print("no language server known for .\(src.pathExtension)"); cleanup(); exit(0) }
+    guard let server = plan.server ?? d.server else { print("no language server known for .\(src.pathExtension)"); cleanup(); exit(0) }
     var tokenCount: Int?
     hub.onTokens = { d in tokenCount = d.tokens.count }
     var diags: [LSPDiagnostic] = []

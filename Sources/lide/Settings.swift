@@ -38,6 +38,7 @@ final class SettingsWindow: NSObject, NSTableViewDataSource, NSTableViewDelegate
 
     var onFound: () -> Void = {}
     var onChange: () -> Void = {} // an editor or appearance setting changed
+    var onEditServers: () -> Void = {}
     private(set) var window: NSWindow?
     private let sidebar = NSTableView()
     private let page = NSStackView()
@@ -224,9 +225,21 @@ final class SettingsWindow: NSObject, NSTableViewDataSource, NSTableViewDelegate
                 list.append(row(s.cmd, "\(s.langs) · not installed", copy, icon: icon, extra: [cmd]))
             }
         }
+        for s in UserServers.list {
+            let exe = checking ? nil : LSPHub.shared.find(s.command)
+            let icon = NSImageView(image: NSImage(systemSymbolName: checking ? "clock" : exe != nil ? "checkmark.circle.fill" : "xmark.circle.fill", accessibilityDescription: nil)!)
+            icon.contentTintColor = checking ? .secondaryLabelColor : exe != nil ? .systemGreen : .systemRed
+            let what = (s.name ?? s.languageId) + " (" + s.extensions.map { "." + $0.trimmingCharacters(in: CharacterSet(charactersIn: ".")) }.joined(separator: " ") + ")"
+            list.append(row(s.command, "\(what) · " + (checking ? "checking…" : exe ?? "not found"), nil, icon: icon))
+        }
+        let user = NSTextField(wrappingLabelWithString: UserServers.error.map { "servers.json is not used: \($0)." }
+            ?? "Add servers for other file types (Protobuf, Kotlin…) or replace a built-in one in ~/.config/lide/servers.json.")
+        user.preferredMaxLayoutWidth = 420
+        user.textColor = UserServers.error == nil ? .secondaryLabelColor : .systemRed
         let again = NSButton(title: "Check Again", target: self, action: #selector(recheck))
-        let footer = NSStackView(views: [again, NSView()])
-        return [note] + rows(list) + [footer]
+        let edit = NSButton(title: "Edit servers.json", target: self, action: #selector(editServers))
+        let footer = NSStackView(views: [again, edit, NSView()])
+        return [note] + rows(list) + [user, footer]
     }
 
     /// Rows with a line between them.
@@ -305,6 +318,11 @@ final class SettingsWindow: NSObject, NSTableViewDataSource, NSTableViewDelegate
             self.onFound()
         }
     }
+
+    @objc private func editServers() { onEditServers() }
+
+    /// servers.json changed.
+    func refresh() { if window != nil && section == .servers { render() } }
 
     @objc private func copyInstall(_ b: NSButton) {
         NSPasteboard.general.clearContents()

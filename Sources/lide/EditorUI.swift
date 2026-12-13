@@ -334,12 +334,12 @@ extension EditorArea {
             switch st {
             case .restricted: lsp = "Restricted"
             case .server(let s):
-                let cmd = d.lang?.server?.cmd ?? ""
+                let cmd = d.server?.cmd ?? "", name = (cmd as NSString).lastPathComponent // a user server may be a full path
                 switch s {
-                case .ready: lsp = cmd; look = .ready
-                case .starting: lsp = cmd + ": starting"; look = .busy
-                case .notFound: lsp = cmd + ": not found"; look = .bad
-                case .crashed: lsp = cmd + (LSPHub.shared.failure(for: cmd) == "exited twice" ? ": crashed" : ": failed"); look = .bad
+                case .ready: lsp = name; look = .ready
+                case .starting: lsp = name + ": starting"; look = .busy
+                case .notFound: lsp = name + ": not found"; look = .bad
+                case .crashed: lsp = name + (LSPHub.shared.failure(for: cmd) == "exited twice" ? ": crashed" : ": failed"); look = .bad
                 }
             }
         }
@@ -348,7 +348,7 @@ extension EditorArea {
         let col = ch <= 10_000 ? Indent.column(d.ns, from: lineStart, to: caret, tab: Prefs.tabSize) : ch
         let sel = d.textView.selectedRanges.map(\.rangeValue)
         return StatusInfo(errors: d.diagCounts.errors, warnings: d.diagCounts.warnings, line: (p["line"] ?? 0) + 1, col: col + 1,
-                          lang: d.lang.map(languageName) ?? "Plain Text", lsp: lsp, lspLook: look,
+                          lang: d.langName, lsp: lsp, lspLook: look,
                           selected: sel.reduce(0) { $0 + $1.length }, cursors: sel.count + ((d.textView as? EditorTextView)?.extraCarets.count ?? 0),
                           indent: d.usesTabs ? "Tab Size: \(Prefs.tabSize)" : "Spaces: \(d.indentStep)",
                           encoding: d.hasBOM ? "UTF-8 with BOM" : "UTF-8", eol: d.crlf ? "CRLF" : "LF")
@@ -364,7 +364,7 @@ extension EditorArea {
         guard let d = current else { return m }
         let hub = LSPHub.shared, home = NSHomeDirectory()
         func short(_ p: String) -> String { p.hasPrefix(home + "/") ? "~" + p.dropFirst(home.count) : p }
-        if let cmd = d.lang?.server?.cmd {
+        if let cmd = d.server?.cmd {
             if d.large { info("\(cmd): off, the file is over \(Doc.largeBytes >> 20) MB") }
             else if d.readOnlyReason != nil { info("\(cmd): off, the file is read-only") }
             else {
@@ -387,7 +387,7 @@ extension EditorArea {
                 }
             }
         } else {
-            info("No language server for \(d.lang.map(languageName) ?? "plain text")")
+            info("No language server for \(d.langName)")
         }
         m.addItem(.separator())
         let pick = NSMenu()
@@ -531,9 +531,21 @@ extension EditorArea {
         return m
     }
 
+    /// servers.json changed: docs whose server is now a different one move to it.
+    func userServersChanged() {
+        for d in docs where d.loaded && !d.large && d.readOnlyReason == nil {
+            guard d.lsp == nil || d.lsp !== d.server.flatMap({ LSPHub.shared.client($0.cmd) }) else { continue }
+            LSPHub.shared.closed(d)
+            d.lsp = nil
+            diagnostics(d.url, [])
+            LSPHub.shared.attach(d)
+        }
+        emitStatus()
+    }
+
     /// Fresh server process for every open doc that uses cmd.
     func restartServer(_ cmd: String) {
-        let users = docs.filter { $0.lang?.server?.cmd == cmd }
+        let users = docs.filter { $0.server?.cmd == cmd }
         LSPHub.shared.restart(cmd, files: users.map(\.url))
         for d in users {
             d.lsp = nil
@@ -1116,7 +1128,7 @@ func runUICheck(path: String) -> Int32 {
     hub.resolvePath()
     area.open(src)
     guard let d = area.current, wait(10, { d.loaded }) else { print("FAIL could not open \(path)"); return 1 }
-    guard let cmd = d.lang?.server?.cmd else { return skipAll("no language server for this file type") }
+    guard let cmd = d.server?.cmd else { return skipAll("no language server for this file type") }
     _ = wait(30) { hub.statuses[cmd] != nil && hub.statuses[cmd] != .starting }
     switch hub.statuses[cmd] {
     case .notFound?: return skipAll("\(cmd) not found on PATH")

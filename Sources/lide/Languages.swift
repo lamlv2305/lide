@@ -43,6 +43,76 @@ enum Lang: Hashable, CaseIterable {
     var server: (cmd: String, args: [String])? { pack.server }
 }
 
+/// A language server the user added in ~/.config/lide/servers.json: for file types lide has no pack for, or to replace a built-in one.
+struct UserServer: Decodable, Equatable {
+    let name: String?
+    let extensions: [String]
+    let command: String
+    let args: [String]?
+    let languageId: String
+    let lineComment: String?
+}
+
+enum UserServers {
+    static let url = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".config/lide/servers.json")
+    static var list: [UserServer] = []
+    private(set) static var error: String? // why the file was not used, for Settings
+    private static var loaded: Data?
+
+    static func forExtension(_ ext: String) -> UserServer? {
+        let e = ext.lowercased()
+        return list.first { $0.extensions.contains { $0.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: ".")) == e } }
+    }
+
+    /// Read the file again; true when what it says changed. A broken file uses no user servers until it is fixed.
+    @discardableResult
+    static func load() -> Bool {
+        let data = try? Data(contentsOf: url)
+        guard data != loaded else { return false }
+        loaded = data
+        let old = list
+        (list, error) = data.map(parse) ?? ([], nil)
+        if let error { FileHandle.standardError.write("lide: \(url.path): \(error)\n".data(using: .utf8)!) }
+        return list != old
+    }
+
+    static func parse(_ data: Data) -> ([UserServer], String?) {
+        do { return (try JSONDecoder().decode([UserServer].self, from: data), nil) } catch let e as DecodingError {
+            func at(_ c: DecodingError.Context) -> String { c.codingPath.map { $0.intValue.map { "[\($0)]" } ?? ".\($0.stringValue)" }.joined() }
+            let why: String = switch e {
+            case .keyNotFound(let k, let c): "entry \(at(c)) has no \"\(k.stringValue)\""
+            case .typeMismatch(_, let c), .valueNotFound(_, let c): c.codingPath.isEmpty ? "the file must be a list of servers" : "wrong type at \(at(c))"
+            case .dataCorrupted(let c): c.codingPath.isEmpty ? "not valid JSON, or not a list of servers" : "bad value at \(at(c))"
+            @unknown default: "can't read it"
+            }
+            return ([], why)
+        } catch { return ([], "can't read it") }
+    }
+
+    static let example = """
+    [
+      {
+        "name": "Protobuf",
+        "extensions": ["proto"],
+        "command": "buf",
+        "args": ["lsp", "serve"],
+        "languageId": "proto",
+        "lineComment": "//"
+      }
+    ]
+
+    """
+}
+
+extension Doc {
+    /// The user's server for this file's extension, unless the language was changed from the status bar.
+    var userServer: UserServer? { lang == Lang(url) ? UserServers.forExtension(url.pathExtension) : nil }
+    var server: (cmd: String, args: [String])? { userServer.map { ($0.command, $0.args ?? []) } ?? lang?.server }
+    var lspId: String? { userServer?.languageId ?? lang?.lspId }
+    var lineComment: String? { userServer?.lineComment ?? lang?.pack.lineComment }
+    var langName: String { lang.map(languageName) ?? userServer?.name ?? "Plain Text" }
+}
+
 extension Pal {
     /// Color for a capture or token name, walking "a.b.c" -> "a.b" -> "a". nil when the theme has nothing for it.
     func known(_ capture: String) -> NSColor? {
@@ -150,6 +220,26 @@ func syntaxSelfTest() {
     }
     precondition(LanguagePack.forExtension("txt") == nil && Lang(URL(fileURLWithPath: "/x/Makefile")) == nil, "unknown extension has no pack")
     precondition(Lang.rust.server?.cmd == "rust-analyzer" && Lang.tsx.lspId == "typescriptreact" && Lang.md.server == nil, "pack fields")
+
+    // servers.json: a new file type, a built-in replaced, the status bar's pick wins, broken files
+    let savedUser = UserServers.list
+    let (ex, exErr) = UserServers.parse(Data(UserServers.example.utf8))
+    precondition(exErr == nil && ex.count == 1 && ex[0].command == "buf" && ex[0].args == ["lsp", "serve"], "example parses: \(String(describing: exErr))")
+    UserServers.list = ex + [UserServer(name: nil, extensions: [".TS"], command: "~/bin/vtsls", args: nil, languageId: "typescript", lineComment: nil)]
+    let proto = Doc(url: URL(fileURLWithPath: "/tmp/a.proto"), text: "")
+    precondition(proto.lang == nil && proto.server?.cmd == "buf" && proto.server?.args == ["lsp", "serve"] && proto.lspId == "proto"
+                 && proto.lineComment == "//" && proto.langName == "Protobuf", "user server for a new file type")
+    let tsDoc = Doc(url: URL(fileURLWithPath: "/tmp/a.ts"), text: "")
+    precondition(tsDoc.server?.cmd == "~/bin/vtsls" && tsDoc.server?.args == [] && tsDoc.lspId == "typescript" && tsDoc.lineComment == "//"
+                 && tsDoc.langName == "TypeScript", "user server replaces a built-in one")
+    tsDoc.lang = .js
+    precondition(tsDoc.server?.cmd == "typescript-language-server" && tsDoc.lspId == "javascript", "a language picked from the status bar wins")
+    precondition(Doc(url: URL(fileURLWithPath: "/tmp/a.go"), text: "").server?.cmd == "gopls" && Doc(url: URL(fileURLWithPath: "/tmp/a.kt"), text: "").server == nil, "others untouched")
+    UserServers.list = savedUser
+    precondition(UserServers.parse(Data(#"[{"extensions": ["kt"]}]"#.utf8)).1 == #"entry [0] has no "command""#, "missing key")
+    precondition(UserServers.parse(Data(#"[{"extensions": "kt", "command": "k", "languageId": "kotlin"}]"#.utf8)).1 == "wrong type at [0].extensions", "wrong type")
+    precondition(UserServers.parse(Data("{".utf8)).1?.hasPrefix("not valid JSON") == true && UserServers.parse(Data("{}".utf8)).1 == "the file must be a list of servers", "not a list")
+    precondition(LSPHub.shared.find("/bin/sh") == "/bin/sh" && LSPHub.shared.find("/nope/sh") == nil, "full path command")
     func spin(_ secs: Double, until ok: () -> Bool) {
         let end = Date(timeIntervalSinceNow: secs)
         while !ok() && Date() < end { RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.01)) }

@@ -74,6 +74,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     /// Window, panels and wiring. No ordering front, no activation: --render uses it too.
     func buildWindow() {
+        UserServers.load()
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1200, height: 800),
                           styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                           backing: .buffered, defer: false)
@@ -104,7 +105,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             if let hit { self.editor.select(line: hit.line, col: hit.col, len: hit.len) }
         }
         editor.gitState = { [weak self] url in self?.git.state(url, isDir: false) }
-        editor.onSaved = { [weak self] in self?.git.refresh() }
+        editor.onSaved = { [weak self] in
+            self?.git.refresh()
+            if UserServers.load() { self?.editor.userServersChanged(); self?.settings.refresh() } // servers.json saved
+        }
         editor.onStatus = { [weak self] in self?.rootView.status.info = $0 }
         rootView.status.onTrust = { [weak self] in self?.trustWorkspace() }
         rootView.onDropFiles = { [weak self] urls in DispatchQueue.main.async { self?.open(urls) } } // after the drop returns, so Finder is not held
@@ -118,6 +122,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             }
         }
         editor.onShowServers = { [weak self] in self?.settings.show(.servers) }
+        settings.onEditServers = { [weak self] in
+            let u = UserServers.url
+            if !FileManager.default.fileExists(atPath: u.path) {
+                try? FileManager.default.createDirectory(at: u.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try? UserServers.example.write(to: u, atomically: true, encoding: .utf8)
+            }
+            self?.editor.open(u)
+            self?.window.makeKeyAndOrderFront(nil)
+        }
         NotificationCenter.default.addObserver(forName: LSPHub.trustDidChange, object: nil, queue: .main) { [weak self] _ in self?.editor.emitStatus(); self?.git.refresh() } // git may now be allowed to run
         setupEditorCommands()
         git.onChange = { [weak self] in
