@@ -22,6 +22,7 @@ jobs:
         run: swift --version
 
       - name: Build and self test
+        timeout-minutes: 10 # the self test takes seconds: a hang is a bug, not slowness
         run: |
           swift build -c release
           .build/release/lide --selftest

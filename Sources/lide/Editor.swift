@@ -519,7 +519,7 @@ final class EditorArea: NSObject, NSTextViewDelegate {
 
     /// Everything that must not run on half a file: LSP open, git bars, the full paint.
     private func finishLoad(_ d: Doc) {
-        if let why = d.readOnlyReason { alert("\(d.url.lastPathComponent) is \(why), so it is open read-only and will not be saved.") }
+        if let why = d.readOnlyReason, d === current { alert("\(d.url.lastPathComponent) is \(why), so it is open read-only and will not be saved.") } // not for background opens: no modal per file
         let t0 = Date()
         if d.hasGrammar { d.startSyntax { [weak self, weak d] in if let self, let d { self.paint(d) } } } else { paint(d) }
         trace("  finishLoad syntax start", since: t0)
