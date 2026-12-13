@@ -181,6 +181,12 @@ final class EditorTextView: NSTextView {
         return true
     }
 
+    // Files dropped on the text open like anywhere else in the window, instead of inserting their paths.
+    private func fileDrop(_ s: NSDraggingInfo) -> RootView? { RootView.fileURLs(s.draggingPasteboard).isEmpty ? nil : window?.contentView as? RootView }
+    override func draggingEntered(_ s: NSDraggingInfo) -> NSDragOperation { fileDrop(s)?.draggingEntered(s) ?? super.draggingEntered(s) }
+    override func draggingUpdated(_ s: NSDraggingInfo) -> NSDragOperation { fileDrop(s)?.draggingUpdated(s) ?? super.draggingUpdated(s) }
+    override func performDragOperation(_ s: NSDraggingInfo) -> Bool { fileDrop(s)?.performDragOperation(s) ?? super.performDragOperation(s) }
+
     override func keyDown(with e: NSEvent) {
         if onKey?(e) == true { return }
         super.keyDown(with: e)

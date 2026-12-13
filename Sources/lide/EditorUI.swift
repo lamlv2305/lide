@@ -1211,6 +1211,7 @@ func editorUISelfTest() {
     indentBlockSelfTest()
     statusBarSelfTest()
     statusActionsSelfTest()
+    openSelfTest()
     scrollSelfTest()
     trustStatusSelfTest()
     print("editor ui selftest ok")
@@ -1864,4 +1865,68 @@ func statusActionsSelfTest() {
     let sub = area.lspMenu().items.first { $0.title == "Change Language" }?.submenu
     precondition(sub?.items.first?.title == "Auto Detect (Go)" && sub?.items.first { $0.state == .on }?.title == "Go", "language submenu")
     print("status actions selftest ok")
+}
+
+/// Finder/Dock opens and window drops: folders become the project, files open as tabs, dropped files are not pasted as text.
+func openSelfTest() {
+    let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("lide-open-\(getpid())").standardizedFileURL
+    let proj = tmp.appendingPathComponent("proj"), other = tmp.appendingPathComponent("other")
+    try? FileManager.default.createDirectory(at: proj, withIntermediateDirectories: true)
+    try? FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+    let a = proj.appendingPathComponent("a.go"), b = other.appendingPathComponent("b.txt"), c = other.appendingPathComponent("c.txt")
+    for f in [a, b, c] { try? "x\n".write(to: f, atomically: true, encoding: .utf8) }
+    let lastRoot = UserDefaults.standard.string(forKey: "lastRoot") // openRoot saves it: keep the user's
+    defer {
+        if let lastRoot { UserDefaults.standard.set(lastRoot, forKey: "lastRoot") } else { UserDefaults.standard.removeObject(forKey: "lastRoot") }
+        try? FileManager.default.removeItem(at: tmp)
+    }
+    let d = AppDelegate()
+    d.headless = true
+    d.application(NSApp, open: [a]) // before the window: kept for didFinishLaunching
+    precondition(d.window == nil, "an early open does not build the window")
+    d.buildWindow()
+    func names() -> [String] { d.editor.docs.map { $0.url.lastPathComponent } }
+    d.open([a])
+    precondition(d.search.root?.path == proj.path && names() == ["a.go"], "a file with no project: its folder becomes the project")
+    d.open([b])
+    precondition(d.search.root?.path == proj.path && names() == ["a.go", "b.txt"], "a file outside the project opens as a tab, project kept")
+    d.open([other])
+    precondition(d.search.root?.path == other.path && names() == ["a.go", "b.txt"], "a folder becomes the project, tabs kept")
+    d.open([b])
+    precondition(names() == ["a.go", "b.txt"] && d.editor.current?.url.lastPathComponent == "b.txt", "an open file is shown, not opened twice")
+
+    let pb = NSPasteboard(name: NSPasteboard.Name("lide-open-test-\(getpid())"))
+    defer { pb.releaseGlobally() }
+    pb.clearContents()
+    pb.writeObjects([c as NSURL])
+    precondition(RootView.fileURLs(pb).map(\.path) == [c.path], "file URLs read from a drop")
+    let tv = d.editor.current!.textView
+    let before = tv.string
+    let drop = FakeDrop(pb)
+    precondition(tv.draggingEntered(drop) == .copy, "the text view takes file drags as opens")
+    precondition(tv.performDragOperation(drop), "file drop on the text accepted")
+    RunLoop.main.run(until: Date() + 0.1) // the open runs after the drop returns
+    precondition(names() == ["a.go", "b.txt", "c.txt"] && tv.string == before, "dropped file opens as a tab, its path is not typed into the text: \(names())")
+    pb.clearContents()
+    pb.setString("hi", forType: .string)
+    precondition(RootView.fileURLs(pb).isEmpty && d.rootView.draggingEntered(FakeDrop(pb)) == [], "text drags are not file opens")
+}
+
+private final class FakeDrop: NSObject, NSDraggingInfo {
+    let draggingPasteboard: NSPasteboard
+    init(_ pb: NSPasteboard) { draggingPasteboard = pb }
+    var draggingDestinationWindow: NSWindow? { nil }
+    var draggingSourceOperationMask: NSDragOperation { .copy }
+    var draggingLocation: NSPoint { .zero }
+    var draggedImageLocation: NSPoint { .zero }
+    var draggedImage: NSImage? { nil }
+    var draggingSource: Any? { nil }
+    var draggingSequenceNumber: Int { 1 }
+    func slideDraggedImage(to screenPoint: NSPoint) {}
+    var draggingFormation: NSDraggingFormation = .default
+    var animatesToDestination = false
+    var numberOfValidItemsForDrop = 1
+    func enumerateDraggingItems(options: NSDraggingItemEnumerationOptions, for view: NSView?, classes: [AnyClass], searchOptions: [NSPasteboard.ReadingOptionKey: Any], using block: (NSDraggingItem, Int, UnsafeMutablePointer<ObjCBool>) -> Void) {}
+    var springLoadingHighlight: NSSpringLoadingHighlight { .none }
+    func resetSpringLoading() {}
 }

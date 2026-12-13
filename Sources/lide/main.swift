@@ -89,6 +89,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         editor.onSaved = { [weak self] in self?.git.refresh() }
         editor.onStatus = { [weak self] in self?.rootView.status.info = $0 }
         rootView.status.onTrust = { [weak self] in self?.trustWorkspace() }
+        rootView.onDropFiles = { [weak self] urls in DispatchQueue.main.async { self?.open(urls) } } // after the drop returns, so Finder is not held
         rootView.status.onClick = { [weak self] c in
             guard let self else { return nil }
             switch c {
@@ -121,12 +122,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             let ms = Int(Date().timeIntervalSince(processStartTime()) * 1000)
             FileHandle.standardError.write("lide: first window after \(ms) ms\n".data(using: .utf8)!)
         }
-        // lide [folder | file]; no arg: reopen last folder, else ask
-        var isDir: ObjCBool = false
-        if let p = args.dropFirst().first(where: { !$0.hasPrefix("-") }),
-           FileManager.default.fileExists(atPath: p, isDirectory: &isDir) {
-            let url = URL(fileURLWithPath: p).standardizedFileURL
-            if isDir.boolValue { openRoot(url) } else { openRoot(url.deletingLastPathComponent()); trace("tree root set"); editor.open(url); trace("file opened") }
+        // lide [folder | file …], or Finder/Dock opens; none: reopen last folder, else ask
+        let argURLs = args.dropFirst().filter { !$0.hasPrefix("-") && FileManager.default.fileExists(atPath: $0) }.map { URL(fileURLWithPath: $0) }
+        if !(launchURLs + argURLs).isEmpty {
+            open(launchURLs + argURLs)
         } else if let last = UserDefaults.standard.string(forKey: "lastRoot"),
                   FileManager.default.fileExists(atPath: last) {
             openRoot(URL(fileURLWithPath: last))
@@ -306,6 +305,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         editor.applyFont()
         print("edit-check ok")
         exit(0)
+    }
+
+    private var launchURLs: [URL] = [] // Finder/Dock opens can arrive before didFinishLaunching
+
+    func application(_ s: NSApplication, open urls: [URL]) {
+        if window == nil { launchURLs += urls } else { open(urls) }
+    }
+
+    /// Finder, Dock, window drops and the lide command: a folder becomes the project, files open as tabs.
+    func open(_ urls: [URL]) {
+        func isDir(_ u: URL) -> Bool { (try? u.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true }
+        let urls = urls.map { $0.standardizedFileURL }
+        if let dir = urls.last(where: isDir), dir.path != search.root?.path { openRoot(dir) }
+        let files = urls.filter { !isDir($0) }
+        if search.root == nil, let f = files.first { openRoot(f.deletingLastPathComponent()) }
+        files.forEach { editor.open($0) }
+        if NSApp.isRunning { window.makeKeyAndOrderFront(nil) }
     }
 
     func openRoot(_ url: URL) {

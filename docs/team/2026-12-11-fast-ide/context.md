@@ -10,7 +10,7 @@ Spec: spec.md (same folder). Repo: ~/Documents/solo/lide (was /Volumes/T9/code/l
 - Highlight.swift: `Theme` colors (:5-37), regex `Rule`s per lang (:49-98), `spans()` (:100), `lineStarts` (:124), `decodeTokens` (:139), `selfTest()` (:155).
 - LSP.swift: `LSPHub` (:4, one client per server cmd), `shellPath()` (:56), `LSPClient` (:76, init(exe:args:root:path:) :88), JSON-RPC framing send :212 / receive :220, handle :240, `lspCheck` (:256).
 - FileTree.swift (NSOutlineView, lazy), Search.swift (shells out to rg; RgRun :68, SearchPanel :113), Git.swift (git status porcelain off main), Icons.swift + IconData.swift (file icons).
-- make-app.sh: release build -> build/lide.app (binary + Info.plist, ad-hoc codesign).
+- make-app.sh: release build -> build/lide.app (binary + Info.plist with document types, ad-hoc codesign), then installs /Applications/lide.app (lsregister) and ~/.local/bin/lide (`open -a /Applications/lide.app "$@"`). Opens from Finder/Dock/window drops/argv all go through AppDelegate.open(_:): folder -> project, files -> tabs (project = file's folder only if none open). Covered by openSelfTest.
 
 ## How it works now (key facts)
 - TextKit 1 NSTextView, non-contiguous layout (Editor.swift:166-167), no wrap, width from widestLine.

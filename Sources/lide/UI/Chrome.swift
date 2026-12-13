@@ -41,9 +41,22 @@ final class RootView: StyledView {
         split.dividerStyle = .thin
         split.setHoldingPriority(.defaultHigh, forSubviewAt: 0) // the panel keeps its width on resize
         for v in [split, titleBar, status] as [NSView] { addSubview(v) }
+        registerForDraggedTypes([.fileURL])
     }
     required init?(coder: NSCoder) { fatalError() }
     private var placed = false
+
+    var onDropFiles: (([URL]) -> Void)?
+    static func fileURLs(_ pb: NSPasteboard) -> [URL] {
+        pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+    }
+    override func draggingEntered(_ s: NSDraggingInfo) -> NSDragOperation { Self.fileURLs(s.draggingPasteboard).isEmpty ? [] : .copy }
+    override func draggingUpdated(_ s: NSDraggingInfo) -> NSDragOperation { draggingEntered(s) }
+    override func performDragOperation(_ s: NSDraggingInfo) -> Bool {
+        let urls = Self.fileURLs(s.draggingPasteboard)
+        if !urls.isEmpty { onDropFiles?(urls) }
+        return !urls.isEmpty
+    }
     override func layout() {
         super.layout()
         let t = TitleBar.height, s = Style.statusH
