@@ -183,7 +183,11 @@ final class LSPHub {
 /// The URI a server sees for a file or folder: symlinks resolved all the way (/tmp -> /private/tmp), so a root and
 /// the files under it always agree. Foundation's standardizing drops "/private", and gopls then puts the file outside its workspace.
 func lspURI(_ url: URL) -> String {
-    func real(_ p: String) -> String? { realpath(p, nil).map { defer { free($0) }; return String(cString: $0) } }
+    func real(_ p: String) -> String? {
+        guard let r = realpath(p, nil) else { return nil }
+        defer { free(r) }
+        return String(cString: r)
+    }
     let path = real(url.path) ?? real(url.deletingLastPathComponent().path).map { $0 + "/" + url.lastPathComponent } ?? url.path // a file not saved yet: its folder
     return URL(fileURLWithPath: path, isDirectory: url.hasDirectoryPath).absoluteString
 }
