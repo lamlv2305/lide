@@ -22,6 +22,7 @@ struct StatusInfo {
 final class StatusBar: StyledView {
     var info = StatusInfo() { didSet { needsDisplay = true; window?.invalidateCursorRects(for: self) } }
     var note = "" { didSet { needsDisplay = true } } // a short message in the middle, cleared by flash()
+    var branch = "" { didSet { needsDisplay = true } } // git branch, first on the left like VS Code
     var onTrust: () -> Void = {} // click on "Restricted Mode - Trust"
     enum Click { case position, indent, eol, lsp }
     var onClick: (Click) -> NSMenu? = { _ in nil } // a menu to pop up under the item, or nil when the owner handled it
@@ -77,8 +78,12 @@ final class StatusBar: StyledView {
 
     func visibleTexts() -> [String] { fitted(items(pal), left: leftWidth()).map(\.text) }
 
+    private func branchWidth() -> CGFloat {
+        branch.isEmpty ? 0 : 16 + min(ceil((branch as NSString).size(withAttributes: [.font: Style.uiSmall]).width), 200) + Style.s16
+    }
+
     private func leftWidth() -> CGFloat {
-        [info.errors, info.warnings].reduce(Style.s12) { $0 + 18 + ceil(("\($1)" as NSString).size(withAttributes: [.font: Style.uiSmall]).width) + Style.s12 }
+        [info.errors, info.warnings].reduce(Style.s12 + branchWidth()) { $0 + 18 + ceil(("\($1)" as NSString).size(withAttributes: [.font: Style.uiSmall]).width) + Style.s12 }
     }
 
     override func draw(_ dirty: NSRect) {
@@ -86,6 +91,11 @@ final class StatusBar: StyledView {
         p.bar.setFill(); bounds.fill()
         line(0, 0, bounds.width, p.border)
         var x = Style.s12
+        if !branch.isEmpty {
+            Style.symbol("arrow.triangle.branch", 11, p.muted)?.draw(in: NSRect(x: x, y: mid - 7, width: 14, height: 14))
+            Style.text(branch, x: x + 16, midY: mid, font: f, color: p.text, maxW: 200)
+            x += branchWidth()
+        }
         for (sym, n, c) in [("xmark.circle", info.errors, p.error), ("exclamationmark.triangle", info.warnings, p.warn)] {
             Style.symbol(sym, 11, c)?.draw(in: NSRect(x: x, y: mid - 7, width: 14, height: 14)); x += 18
             x += Style.text("\(n)", x: x, midY: mid, font: f, color: p.text) + Style.s12

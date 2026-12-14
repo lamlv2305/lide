@@ -2,34 +2,47 @@ import AppKit
 
 // Window chrome: unified title bar, split with a 1px border, row views, and the palette overlay.
 
-/// Title bar strip under the traffic lights: project name and git branch, muted.
+/// Title bar strip under the traffic lights: a search box (VS Code's command center) with the file and folder; the rest drags the window.
 final class TitleBar: StyledView {
     static let height: CGFloat = 38 // the unified compact toolbar's height: AppKit centers the window buttons in it
     var project = "" { didSet { needsDisplay = true } } // ~/path of the folder, or "lide" on the home screen
     var file = "" { didSet { needsDisplay = true } } // the current document's name
-    var branch = "" { didSet { needsDisplay = true } }
-    override var mouseDownCanMoveWindow: Bool { true }
+    var onSearch: () -> Void = {} // click on the box: Go to File
+    private(set) var box = NSRect.zero
 
     override func draw(_ dirty: NSRect) {
         let p = pal, mid = Self.height / 2
         p.bar.setFill(); bounds.fill()
         line(bounds.height - 1, 0, bounds.width, p.border)
-        var x: CGFloat = 84 // clear of the traffic lights
-        if !branch.isEmpty {
-            Style.symbol("arrow.triangle.branch", 11, p.muted)?.draw(in: NSRect(x: x, y: mid - 7, width: 14, height: 14)); x += 18
-            x += Style.text(branch, x: x, midY: mid, font: Style.uiSmall, color: p.muted, maxW: 200) + Style.s16
-        }
-        // "main.swift — ~/code/lide" centered, like VS Code; pushed right when the branch would overlap
-        let (font, sep) = (NSFont.systemFont(ofSize: 13), file.isEmpty || project.isEmpty ? "" : " — ")
+        let left: CGFloat = 84 // clear of the traffic lights
+        // "main.swift — ~/code/lide" in a centered box, like VS Code's command center
+        let (font, sep) = (NSFont.systemFont(ofSize: 12), file.isEmpty || project.isEmpty ? "" : " — ")
         func w(_ s: String) -> CGFloat { ceil((s as NSString).size(withAttributes: [.font: font]).width) }
-        let total = w(file) + w(sep) + w(project)
-        var tx = max(((bounds.width - total) / 2).rounded(), x)
-        let maxX = bounds.width - Style.s12
+        let total = 20 + w(file) + w(sep) + w(project)
+        let bw = min(max(total + 40, 320), 560, bounds.width - 2 * left)
+        box = bw < 160 ? .zero : NSRect(x: ((bounds.width - bw) / 2).rounded(), y: mid - 12, width: bw, height: 24)
+        guard !box.isEmpty else { return }
+        let shape = NSBezierPath(roundedRect: box.insetBy(dx: 0.5, dy: 0.5), xRadius: 6, yRadius: 6)
+        (hovering ? p.hover : p.bg).setFill(); shape.fill()
+        p.border.setStroke(); shape.stroke()
+        let maxX = box.maxX - 10
+        var tx = max((box.midX - total / 2).rounded(), box.minX + 10)
+        Style.symbol("magnifyingglass", 11, p.muted)?.draw(in: NSRect(x: tx, y: mid - 7, width: 14, height: 14)); tx += 20
         tx += Style.text(file, x: tx, midY: mid, font: font, color: p.text, maxW: max(maxX - tx, 0))
         Style.text(sep + project, x: tx, midY: mid, font: font, color: p.muted, maxW: max(maxX - tx, 0))
     }
+    private var hovering = false { didSet { if hovering != oldValue { needsDisplay = true } } }
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
+    }
+    override func mouseMoved(with e: NSEvent) { hovering = box.contains(convert(e.locationInWindow, from: nil)) }
+    override func mouseExited(with e: NSEvent) { hovering = false }
+    override var mouseDownCanMoveWindow: Bool { false } // decided per click below
     override func mouseDown(with e: NSEvent) {
-        if e.clickCount == 2 { window?.zoom(nil) } else { super.mouseDown(with: e) }
+        if box.contains(convert(e.locationInWindow, from: nil)) { onSearch(); return }
+        if e.clickCount == 2 { window?.zoom(nil) } else { window?.performDrag(with: e) }
     }
 }
 
@@ -40,22 +53,38 @@ final class ChromeSplit: NSSplitView {
 }
 
 /// Title bar on top, project panel | editor in the middle, status bar at the bottom.
-final class RootView: StyledView {
-    let titleBar = TitleBar(), split = ChromeSplit(), status = StatusBar(), home = HomeView()
+final class RootView: StyledView, NSSplitViewDelegate {
+    let titleBar = TitleBar(), split = ChromeSplit(), status = StatusBar(), home = HomeView(), activity = ActivityBar()
     override init(frame: NSRect) {
         super.init(frame: frame)
         split.isVertical = true
         split.dividerStyle = .thin
         split.setHoldingPriority(.defaultHigh, forSubviewAt: 0) // the panel keeps its width on resize
+        split.delegate = self
         home.isHidden = true
-        for v in [split, home, titleBar, status] as [NSView] { addSubview(v) }
+        for v in [split, home, titleBar, status, activity] as [NSView] { addSubview(v) }
         registerForDraggedTypes([.fileURL])
     }
     required init?(coder: NSCoder) { fatalError() }
     private var placed = false
 
     /// The home screen takes the place of the split.
-    func setHome(_ on: Bool) { home.isHidden = !on; split.isHidden = on; needsLayout = true }
+    func setHome(_ on: Bool) { home.isHidden = !on; split.isHidden = on; activity.isHidden = on; needsLayout = true }
+
+    /// Show or hide the side panel (the activity bar's Explorer icon).
+    func setPanel(_ on: Bool) {
+        guard let panel = split.arrangedSubviews.first, panel.isHidden == on else { return }
+        panel.isHidden = !on
+        split.adjustSubviews()
+        if on { split.setPosition(260, ofDividerAt: 0) }
+        activity.panelShown = on
+    }
+    var panelShown: Bool { split.arrangedSubviews.first.map { !$0.isHidden } ?? false }
+
+    // the panel keeps its width when the window resizes, and never goes below 160 or over half the window
+    func splitView(_ s: NSSplitView, shouldAdjustSizeOfSubview v: NSView) -> Bool { v !== s.arrangedSubviews.first }
+    func splitView(_ s: NSSplitView, constrainMinCoordinate p: CGFloat, ofSubviewAt i: Int) -> CGFloat { 160 }
+    func splitView(_ s: NSSplitView, constrainMaxCoordinate p: CGFloat, ofSubviewAt i: Int) -> CGFloat { max(160, s.bounds.width / 2) }
 
     var onDropFiles: (([URL]) -> Void)?
     static func fileURLs(_ pb: NSPasteboard) -> [URL] {
@@ -73,8 +102,10 @@ final class RootView: StyledView {
         let t = TitleBar.height, s = Style.statusH
         titleBar.frame = NSRect(x: 0, y: 0, width: bounds.width, height: t)
         status.frame = NSRect(x: 0, y: bounds.height - s, width: bounds.width, height: s)
-        split.frame = NSRect(x: 0, y: t, width: bounds.width, height: max(bounds.height - t - s, 0))
-        home.frame = split.frame
+        let a = activity.isHidden ? 0 : ActivityBar.width
+        activity.frame = NSRect(x: 0, y: t, width: a, height: max(bounds.height - t - s, 0))
+        split.frame = NSRect(x: a, y: t, width: bounds.width - a, height: max(bounds.height - t - s, 0))
+        home.frame = NSRect(x: 0, y: t, width: bounds.width, height: split.frame.height)
         if !placed && split.frame.width > 400 { placed = true; DispatchQueue.main.async { self.split.setPosition(260, ofDividerAt: 0) } }
     }
 }

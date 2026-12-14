@@ -415,6 +415,7 @@ final class EditorArea: NSObject, NSTextViewDelegate {
     let view = NSView()
     let tabBar = TabBar()
     let findBar = FindBar()
+    let crumbs = Breadcrumbs()
     private let host = NSView()
     private(set) var docs: [Doc] = []
     var gitState: (URL) -> GitState? = { _ in nil }
@@ -428,19 +429,25 @@ final class EditorArea: NSObject, NSTextViewDelegate {
     var onTabs: () -> Void = {} // tabs opened, closed or switched: the session is saved
     var problems: [URL: [LSPDiagnostic]] = [:] // every file's latest diagnostics, for the problems list
     var findHeight: NSLayoutConstraint!
+    private var crumbsHeight: NSLayoutConstraint!
 
     override init() {
         super.init()
         findBar.isHidden = true
         host.clipsToBounds = true // the gutter's edge line draws past the scroll view, into the tab bar
-        for v in [tabBar, findBar, host] { v.translatesAutoresizingMaskIntoConstraints = false; view.addSubview(v) }
+        for v in [tabBar, crumbs, findBar, host] { v.translatesAutoresizingMaskIntoConstraints = false; view.addSubview(v) }
         findHeight = findBar.heightAnchor.constraint(equalToConstant: 0)
+        crumbsHeight = crumbs.heightAnchor.constraint(equalToConstant: 0)
         NSLayoutConstraint.activate([
             tabBar.topAnchor.constraint(equalTo: view.topAnchor),
             tabBar.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             tabBar.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             tabBar.heightAnchor.constraint(equalToConstant: Style.tabH),
-            findBar.topAnchor.constraint(equalTo: tabBar.bottomAnchor),
+            crumbs.topAnchor.constraint(equalTo: tabBar.bottomAnchor),
+            crumbs.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            crumbs.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            crumbsHeight,
+            findBar.topAnchor.constraint(equalTo: crumbs.bottomAnchor),
             findBar.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             findBar.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             findHeight,
@@ -452,6 +459,7 @@ final class EditorArea: NSObject, NSTextViewDelegate {
         tabBar.onSelect = { [weak self] i in if let self, i < self.docs.count { self.show(self.docs[i]) } }
         tabBar.onClose = { [weak self] i in if let self, i < self.docs.count { self.close(self.docs[i]) } }
         LSPHub.shared.onTokens = { [weak self] d in self?.paint(d) }
+        crumbs.onOpen = { [weak self] u in self?.open(u) }
         wireUI()
     }
 
@@ -755,6 +763,8 @@ final class EditorArea: NSObject, NSTextViewDelegate {
             return TabItem(title: name, dirty: d.dirty, icon: Icons.icon(for: d.url, isDir: false, expanded: false))
         }
         tabBar.active = docs.firstIndex { $0 === current } ?? -1
+        crumbs.url = current?.url
+        crumbsHeight.constant = current == nil ? 0 : Breadcrumbs.height
         onTabs()
     }
 

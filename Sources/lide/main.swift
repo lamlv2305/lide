@@ -116,6 +116,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         window.contentView = rootView
         rootView.split.setPosition(260, ofDividerAt: 0)
         tree.onOpen = { [weak self] url in self?.editor.open(url) }
+        rootView.titleBar.onSearch = { [weak self] in self?.showFilePalette() }
+        rootView.activity.onClick = { [weak self] item, r in
+            guard let self else { return }
+            switch item {
+            case .explorer: self.rootView.setPanel(!self.rootView.panelShown)
+            case .search: self.findInFiles(nil)
+            case .git: self.changedFilesMenu().popUp(positioning: nil, at: NSPoint(x: r.maxX, y: r.minY), in: self.rootView.activity)
+            case .settings: self.settings.show()
+            }
+        }
         tree.menuItems = { [weak self] url, isDir in self?.treeMenuItems(url, isDir: isDir) ?? [] }
         editor.onTabs = { [weak self] in
             guard let self else { return }
@@ -174,7 +184,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         setupEditorCommands()
         git.onChange = { [weak self] in
             self?.tree.refresh(); self?.editor.updateTabs(); self?.editor.reloadBases()
-            self?.rootView.titleBar.branch = self?.git.branch ?? ""
+            self?.rootView.status.branch = self?.git.branch ?? ""
+            self?.rootView.activity.gitCount = self?.git.changed.count ?? 0
         }
     }
 
@@ -392,6 +403,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         tree.setRoot(url)
         window.title = url.lastPathComponent
         rootView.titleBar.project = tildePath(url.path)
+        editor.crumbs.root = url
         if !headless { UserDefaults.standard.set(url.path, forKey: "lastRoot") } // --render and tests keep the user's
         if search.root?.path != url.path { saveSession() } // the folder being left
         noteRecent(url)
@@ -401,6 +413,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         LSPHub.shared.reset(root: url)
         editor.docs.forEach { LSPHub.shared.attach($0) }
         if editor.docs.isEmpty { restoreSession(url) }
+    }
+
+    /// The activity bar's Git icon: changed files; a click opens one.
+    func changedFilesMenu() -> NSMenu {
+        let m = NSMenu()
+        let files = git.changed
+        for (rel, url) in files.prefix(50) { // ponytail: first 50; a source-control view would list them all
+            let it = ActionItem(rel) { [weak self] in self?.editor.open(url) }
+            it.image = Icons.icon(for: url, isDir: false, expanded: false)
+            m.addItem(it)
+        }
+        if files.count > 50 { let e = NSMenuItem(title: "and \(files.count - 50) more", action: nil, keyEquivalent: ""); e.isEnabled = false; m.addItem(e) }
+        if files.isEmpty { let e = NSMenuItem(title: git.branch.isEmpty ? "Not a git repository" : "No changes", action: nil, keyEquivalent: ""); e.isEnabled = false; m.addItem(e) }
+        return m
     }
 
     @objc func openFolder(_ sender: Any?) {

@@ -125,8 +125,9 @@ final class FileTree: NSObject, NSOutlineViewDataSource, NSOutlineViewDelegate, 
         let cell = TreeCell()
         cell.identifier = id
         let iv = NSImageView()
-        let tf = NSTextField(labelWithString: "")
+        let tf = ThinLabel(labelWithString: "")
         tf.lineBreakMode = .byTruncatingMiddle
+        tf.font = .systemFont(ofSize: 13) // VS Code's list: 13px regular
         let badge = cell.badge
         badge.font = .monospacedSystemFont(ofSize: 11, weight: .semibold)
         badge.setContentCompressionResistancePriority(.required, for: .horizontal)
@@ -212,5 +213,13 @@ final class ExplorerPane: StyledView {
         let mid = Self.titleH + Self.sectionH / 2
         Style.symbol("chevron.down", 9, p.text, weight: .semibold)?.draw(in: NSRect(x: 6, y: mid - 6, width: 12, height: 12))
         Style.text(project.uppercased(), x: 20, midY: mid, font: .systemFont(ofSize: 11, weight: .bold), color: p.text, maxW: max(bounds.width - 28, 0))
+    }
+}
+
+/// Label drawn without font smoothing (grayscale antialiasing), like VS Code's lists: AppKit's smoothing makes light text on a dark panel look bold.
+final class ThinLabel: NSTextField {
+    override func draw(_ dirty: NSRect) {
+        NSGraphicsContext.current?.cgContext.setShouldSmoothFonts(false)
+        super.draw(dirty)
     }
 }

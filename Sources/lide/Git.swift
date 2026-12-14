@@ -64,6 +64,12 @@ final class GitStatus {
         }
     }
 
+    /// Changed files (paths in the repo), for the activity bar's list.
+    var changed: [(rel: String, url: URL)] {
+        guard let top else { return [] }
+        return files.keys.sorted().map { ($0, URL(fileURLWithPath: top).appendingPathComponent($0)) }
+    }
+
     func state(_ url: URL, isDir: Bool) -> GitState? {
         guard let top else { return nil }
         let p = url.resolvingSymlinksInPath().path
