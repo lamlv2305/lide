@@ -83,6 +83,7 @@ final class RootView: StyledView {
 final class StyledRowView: NSTableRowView {
     var hover = false { didSet { if hover != oldValue { needsDisplay = true } } }
     var flat = false // VS Code explorer: full-width rows, no rounding
+    var subtle = false // Settings sidebar: a gray selected row (shadcn), not the theme's list selection
     private func shape() -> NSBezierPath { flat ? NSBezierPath(rect: bounds) : NSBezierPath(roundedRect: bounds.insetBy(dx: 4, dy: 1), xRadius: 4, yRadius: 4) }
     override var isEmphasized: Bool { get { false } set {} }
     private var pal: Pal { Style.pal(effectiveAppearance) }
@@ -91,7 +92,7 @@ final class StyledRowView: NSTableRowView {
         pal.hover.setFill(); shape().fill()
     }
     override func drawSelection(in r: NSRect) {
-        pal.selectedRow.setFill(); shape().fill()
+        (subtle ? pal.border : pal.selectedRow).setFill(); shape().fill()
     }
 }
 

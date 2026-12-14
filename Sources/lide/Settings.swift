@@ -150,7 +150,7 @@ final class SettingsWindow: NSObject, NSTableViewDataSource, NSTableViewDelegate
         return cell
     }
 
-    func tableView(_ t: NSTableView, rowViewForRow row: Int) -> NSTableRowView? { StyledRowView() }
+    func tableView(_ t: NSTableView, rowViewForRow row: Int) -> NSTableRowView? { let r = StyledRowView(); r.subtle = true; return r }
 
     func tableViewSelectionDidChange(_ n: Notification) {
         guard let s = Section(rawValue: sidebar.selectedRow) else { return }
@@ -169,16 +169,16 @@ final class SettingsWindow: NSObject, NSTableViewDataSource, NSTableViewDelegate
     }
 
     private func render() {
-        let sub = Self.label(subtitle, 13, .regular, Style.dyn { $0.muted })
+        let sub = Self.label(subtitle, 14, .regular, Style.dyn { $0.muted })
         sub.lineBreakMode = .byWordWrapping
         sub.maximumNumberOfLines = 0
         sub.preferredMaxLayoutWidth = 460
-        var views: [NSView] = [Self.label(section.title, 24, .semibold, Style.dyn { $0.text }), sub]
+        var views: [NSView] = [Self.label(section.title, 22, .semibold, Style.dyn { $0.text }), sub]
         switch section {
         case .editor: views += editorRows()
         case .appearance:
             let icons = segmented(IconTheme.allCases.map(\.rawValue), IconTheme.allCases.firstIndex(of: Icons.theme) ?? 0, #selector(iconsChanged))
-            let folder = NSButton(title: "Open Themes Folder", target: self, action: #selector(openThemes))
+            let folder = OutlineButton("Open Themes Folder", target: self, action: #selector(openThemes))
             let files = Themes.fileErrors.isEmpty
                 ? "Zed (.json), Base16 (.yaml) or Helix (.toml) files in ~/.config/lide/themes show in the lists above."
                 : "Not used: " + Themes.fileErrors.prefix(10).joined(separator: "\n") + (Themes.fileErrors.count > 10 ? "\nand \(Themes.fileErrors.count - 10) more" : "")
@@ -216,23 +216,15 @@ final class SettingsWindow: NSObject, NSTableViewDataSource, NSTableViewDelegate
 
     private func editorRows() -> [NSView] {
         let font = Prefs.font, family = font.familyName ?? font.fontName
-        let families = NSPopUpButton()
+        let families = SelectButton()
         families.addItems(withTitles: monoFamilies.contains(family) ? monoFamilies : [family] + monoFamilies)
         families.selectItem(withTitle: family)
         families.target = self
         families.action = #selector(familyChanged)
-        families.widthAnchor.constraint(lessThanOrEqualToConstant: 220).isActive = true
 
-        let size = NSStepper()
-        size.minValue = 8
-        size.maxValue = 40
-        size.integerValue = Int(font.pointSize)
-        size.target = self
-        size.action = #selector(sizeChanged)
-        let sizeBox = NSStackView(views: [NSTextField(labelWithString: "\(Int(font.pointSize)) pt"), size])
-        sizeBox.setHuggingPriority(.required, for: .horizontal)
+        let sizeBox = NumberStepper(Int(font.pointSize), 8...40, target: self, action: #selector(sizeChanged))
 
-        let heights = NSPopUpButton()
+        let heights = SelectButton()
         heights.addItems(withTitles: Self.lineHeights.map { String(format: "%g×", $0) })
         heights.selectItem(at: Self.lineHeights.firstIndex { abs($0 - Prefs.lineHeight) < 0.01 } ?? 2)
         heights.target = self
@@ -240,30 +232,24 @@ final class SettingsWindow: NSObject, NSTableViewDataSource, NSTableViewDelegate
 
         let tabs = segmented(Self.tabSizes.map(String.init), Self.tabSizes.firstIndex(of: Prefs.tabSize) ?? 1, #selector(tabChanged))
 
-        func toggle(_ on: Bool, _ action: Selector) -> NSSwitch {
-            let t = NSSwitch()
-            t.state = on ? .on : .off
-            t.target = self
-            t.action = action
-            return t
-        }
+        func toggle(_ on: Bool, _ action: Selector) -> Toggle { Toggle(on, target: self, action: action) }
 
         return group("Font", [
-            row("Font", "Monospaced fonts installed on this Mac.", families),
-            row("Font Size", "Also View → Bigger / Smaller (⌘= / ⌘-).", sizeBox),
-            row("Line Height", "Space between lines, as a multiple of the font size.", heights),
+            row("Font family", "Monospaced fonts installed on this Mac.", families),
+            row("Font size", "Also View → Bigger / Smaller (⌘= / ⌘-).", sizeBox),
+            row("Line height", "Space between lines, as a multiple of the font size.", heights),
         ]) + group("Indentation", [
-            row("Tab Size", "Width of a tab, and the indent step when a file shows none.", tabs),
-            row("Insert Spaces", "Tab inserts spaces, unless the file is indented with tabs.", toggle(Prefs.insertSpaces, #selector(spacesChanged))),
-            row("Detect Indentation", "Guess tabs or spaces and the step from the file.", toggle(Prefs.detectIndentation, #selector(detectChanged))),
-            row("Indent Guides", "Thin lines at each indent level.", toggle(Prefs.indentGuides, #selector(guidesChanged))),
+            row("Tab size", "Width of a tab, and the indent step when a file shows none.", tabs),
+            row("Insert spaces", "Tab inserts spaces, unless the file is indented with tabs.", toggle(Prefs.insertSpaces, #selector(spacesChanged))),
+            row("Detect indentation", "Guess tabs or spaces and the step from the file.", toggle(Prefs.detectIndentation, #selector(detectChanged))),
+            row("Indent guides", "Thin lines at each indent level.", toggle(Prefs.indentGuides, #selector(guidesChanged))),
         ]) + group("Editing", [
-            row("Word Wrap", "Wrap long lines at the window edge instead of scrolling sideways.", toggle(Prefs.wordWrap, #selector(wrapChanged))),
-            row("Auto Close Brackets", "Typing ( [ { or a quote adds the closing one.", toggle(Prefs.autoClosePairs, #selector(pairsChanged))),
-        ]) + group("On Save", [
-            row("Format on Save", "Ask the language server to format the file when you save.", toggle(Prefs.formatOnSave, #selector(formatChanged))),
-            row("Trim Trailing Whitespace", "On save, remove spaces and tabs at line ends (not in Markdown).", toggle(Prefs.trimTrailingWhitespace, #selector(trimChanged))),
-            row("Insert Final Newline", "On save, end the file with a line break.", toggle(Prefs.insertFinalNewline, #selector(finalNewlineChanged))),
+            row("Word wrap", "Wrap long lines at the window edge instead of scrolling sideways.", toggle(Prefs.wordWrap, #selector(wrapChanged))),
+            row("Auto close brackets", "Typing ( [ { or a quote adds the closing one.", toggle(Prefs.autoClosePairs, #selector(pairsChanged))),
+        ]) + group("On save", [
+            row("Format on save", "Ask the language server to format the file when you save.", toggle(Prefs.formatOnSave, #selector(formatChanged))),
+            row("Trim trailing whitespace", "On save, remove spaces and tabs at line ends (not in Markdown).", toggle(Prefs.trimTrailingWhitespace, #selector(trimChanged))),
+            row("Insert final newline", "On save, end the file with a line break.", toggle(Prefs.insertFinalNewline, #selector(finalNewlineChanged))),
         ])
     }
 
@@ -282,7 +268,7 @@ final class SettingsWindow: NSObject, NSTableViewDataSource, NSTableViewDelegate
                 let cmd = Self.label(s.install, 11, .regular, Style.dyn { $0.text })
                 cmd.isSelectable = true
                 cmd.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
-                let copy = NSButton(title: "Copy", target: self, action: #selector(copyInstall(_:)))
+                let copy = OutlineButton("Copy", target: self, action: #selector(copyInstall(_:)))
                 copy.tag = i
                 list.append(row(s.cmd, "\(s.langs) · not installed", copy, icon: icon, extra: [cmd]))
             }
@@ -294,20 +280,20 @@ final class SettingsWindow: NSObject, NSTableViewDataSource, NSTableViewDelegate
             let what = (s.name ?? s.languageId) + " (" + s.extensions.map { "." + $0.trimmingCharacters(in: CharacterSet(charactersIn: ".")) }.joined(separator: " ") + ")"
             list.append(row(s.command, "\(what) · " + (checking ? "checking…" : exe ?? "not found"), nil, icon: icon))
         }
-        let again = NSButton(title: "Check Again", target: self, action: #selector(recheck))
-        let edit = NSButton(title: "Edit servers.json", target: self, action: #selector(editServers))
+        let again = OutlineButton("Check Again", target: self, action: #selector(recheck))
+        let edit = OutlineButton("Edit servers.json", target: self, action: #selector(editServers))
         let custom = row("servers.json", UserServers.error.map { "Not used: \($0)." }
             ?? "Add servers for other file types (Protobuf, Kotlin…) or replace a built-in one in ~/.config/lide/servers.json.", edit, error: UserServers.error != nil)
         return group("Installed", list) + group("Custom", [custom]) + [NSStackView(views: [again, NSView()])]
     }
 
     private func row(_ title: String, _ note: String, _ control: NSView?, icon: NSView? = nil, extra: [NSView] = [], error: Bool = false) -> NSView {
-        let t = Self.label(title, 13, .medium, Style.dyn { $0.text })
-        let n = Self.label(note, 12, .regular, error ? .systemRed : Style.dyn { $0.muted })
+        let t = Self.label(title, 14, .medium, Style.dyn { $0.text })
+        let n = Self.label(note, 13, .regular, error ? .systemRed : Style.dyn { $0.muted })
         n.isSelectable = true
         n.lineBreakMode = .byWordWrapping
         n.maximumNumberOfLines = 0
-        n.preferredMaxLayoutWidth = 380
+        n.preferredMaxLayoutWidth = 420
         n.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         let text = NSStackView(views: [t, n] + extra)
         text.orientation = .vertical
@@ -319,25 +305,22 @@ final class SettingsWindow: NSObject, NSTableViewDataSource, NSTableViewDelegate
         let r = NSStackView(views: [icon, text, control].compactMap { $0 })
         r.distribution = .fill
         r.alignment = .centerY
-        r.spacing = 12
+        r.spacing = 24
         return r
     }
 
-    private func themePopUp(dark: Bool) -> NSPopUpButton {
-        let p = NSPopUpButton()
+    private func themePopUp(dark: Bool) -> SelectButton {
+        let p = SelectButton()
         p.addItems(withTitles: Themes.names(dark: dark))
         p.selectItem(withTitle: Themes.named(dark ? Themes.dark : Themes.light, dark: dark).name) // the theme in use, also when a picked file is gone
         p.tag = dark ? 1 : 0
         p.target = self
         p.action = #selector(themeChanged)
+        p.widthAnchor.constraint(equalToConstant: 180).isActive = true // both theme rows line up
         return p
     }
 
-    private func segmented(_ labels: [String], _ selected: Int, _ action: Selector) -> NSSegmentedControl {
-        let c = NSSegmentedControl(labels: labels, trackingMode: .selectOne, target: self, action: action)
-        c.selectedSegment = selected
-        return c
-    }
+    private func segmented(_ labels: [String], _ selected: Int, _ action: Selector) -> Segments { Segments(labels, selected, target: self, action: action) }
 
     // MARK: actions
 
@@ -352,24 +335,24 @@ final class SettingsWindow: NSObject, NSTableViewDataSource, NSTableViewDelegate
         apply { Prefs.font = NSFontManager.shared.convert(Prefs.font, toFamily: f) }
     }
 
-    @objc private func sizeChanged(_ s: NSStepper) { apply { Prefs.font = NSFontManager.shared.convert(Prefs.font, toSize: CGFloat(s.integerValue)) } }
+    @objc private func sizeChanged(_ s: NumberStepper) { apply { Prefs.font = NSFontManager.shared.convert(Prefs.font, toSize: CGFloat(s.value)) } }
     @objc private func lineHeightChanged(_ p: NSPopUpButton) { apply { Prefs.lineHeight = Self.lineHeights[p.indexOfSelectedItem] } }
-    @objc private func tabChanged(_ c: NSSegmentedControl) { apply { Prefs.tabSize = Self.tabSizes[c.selectedSegment] } }
-    @objc private func wrapChanged(_ s: NSSwitch) { apply { Prefs.wordWrap = s.state == .on } }
-    @objc private func pairsChanged(_ s: NSSwitch) { Prefs.autoClosePairs = s.state == .on }
-    @objc private func formatChanged(_ s: NSSwitch) { Prefs.formatOnSave = s.state == .on }
-    @objc private func trimChanged(_ s: NSSwitch) { Prefs.trimTrailingWhitespace = s.state == .on }
-    @objc private func finalNewlineChanged(_ s: NSSwitch) { Prefs.insertFinalNewline = s.state == .on }
-    @objc private func spacesChanged(_ s: NSSwitch) { apply { Prefs.insertSpaces = s.state == .on } }
-    @objc private func detectChanged(_ s: NSSwitch) { apply { Prefs.detectIndentation = s.state == .on } }
-    @objc private func guidesChanged(_ s: NSSwitch) { apply { Prefs.indentGuides = s.state == .on } }
+    @objc private func tabChanged(_ c: Segments) { apply { Prefs.tabSize = Self.tabSizes[c.selected] } }
+    @objc private func wrapChanged(_ s: Toggle) { apply { Prefs.wordWrap = s.isOn } }
+    @objc private func pairsChanged(_ s: Toggle) { Prefs.autoClosePairs = s.isOn }
+    @objc private func formatChanged(_ s: Toggle) { Prefs.formatOnSave = s.isOn }
+    @objc private func trimChanged(_ s: Toggle) { Prefs.trimTrailingWhitespace = s.isOn }
+    @objc private func finalNewlineChanged(_ s: Toggle) { Prefs.insertFinalNewline = s.isOn }
+    @objc private func spacesChanged(_ s: Toggle) { apply { Prefs.insertSpaces = s.isOn } }
+    @objc private func detectChanged(_ s: Toggle) { apply { Prefs.detectIndentation = s.isOn } }
+    @objc private func guidesChanged(_ s: Toggle) { apply { Prefs.indentGuides = s.isOn } }
     @objc private func themeChanged(_ p: NSPopUpButton) {
         guard let n = p.titleOfSelectedItem else { return }
         if p.tag == 1 { Themes.dark = n } else { Themes.light = n }
         onThemeChange()
         render()
     }
-    @objc private func iconsChanged(_ c: NSSegmentedControl) { apply { Icons.theme = IconTheme.allCases[c.selectedSegment] } }
+    @objc private func iconsChanged(_ c: Segments) { apply { Icons.theme = IconTheme.allCases[c.selected] } }
 
     @objc private func recheck() {
         guard !checking else { return }
