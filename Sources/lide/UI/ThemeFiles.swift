@@ -545,7 +545,7 @@ func themeFilesSelfTest() {
 
     // picks: a loaded theme can be picked; when its file goes, the default comes back
     Themes.setLoaded(r.themes, errors: r.errors)
-    precondition(Themes.all.count == 18 && Themes.names(dark: true).contains("Zed Test Dark"), "loaded themes are listed")
+    precondition(Themes.all.count == 20 && Themes.names(dark: true).contains("Zed Test Dark"), "loaded themes are listed")
     Themes.dark = "Zed Test Dark"
     precondition(Style.pal(dk).name == "Zed Test Dark" && hx(Style.pal(dk).bg) == "282c33", "a loaded theme is picked")
     Themes.setLoaded([], errors: [])

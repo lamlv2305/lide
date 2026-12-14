@@ -5,7 +5,7 @@ import AppKit
 /// Themes from files in ~/.config/lide/themes (ThemeFiles.swift) are added after them.
 enum Themes {
     static let builtin: [Pal] = [
-        Style.oneDark, Style.oneLight,
+        Style.oneDark, Style.oneLight, darkModern, lightModern,
         dracula, solarizedDark, solarizedLight, githubDark, githubLight, tokyoNight,
         gruvboxDark, gruvboxLight, catppuccinMocha, catppuccinLatte, nord, monokai,
     ]
@@ -93,6 +93,39 @@ enum Themes {
             syntax: s.mapValues { hex($0) })
     }
 
+// VS Code's "Dark Modern" / "Light Modern" (MIT, microsoft/vscode extensions/theme-defaults): workbench and Dark+/Light+ token colors.
+    static let darkModern = Pal(
+        name: "Dark Modern", dark: true, bg: hex(0x1f1f1f), panel: hex(0x181818), bar: hex(0x181818), border: hex(0x2b2b2b),
+        borderVariant: hex(0x2b2b2b), focus: hex(0x0078d4),
+        text: hex(0xcccccc), fg: hex(0xcccccc), muted: hex(0x9d9d9d), placeholder: hex(0x989898), accent: hex(0x4daafc),
+        selection: hex(0x264f78), currentLine: hex(0x282828), lineNo: hex(0x6e7681), lineNoActive: hex(0xcccccc),
+        selectedRow: hex(0x04395e), hover: hex(0x2a2d2e), searchMatch: hex(0x9e6a03, 0x80 / 255),
+        error: hex(0xf85149), warn: hex(0xcca700), info: hex(0x3794ff), hint: hex(0x8b949e),
+        gitAdd: hex(0x81b88b), gitMod: hex(0xe2c08d), gitDel: hex(0xc74e39),
+        syntax: [
+            "keyword": hex(0x569cd6), "string": hex(0xce9178), "string.escape": hex(0xd7ba7d), "string.special": hex(0xd16969),
+            "function": hex(0xdcdcaa), "function.method": hex(0xdcdcaa), "type": hex(0x4ec9b0), "comment": hex(0x6a9955),
+            "number": hex(0xb5cea8), "boolean": hex(0x569cd6), "constant": hex(0x4fc1ff), "variable": hex(0x9cdcfe),
+            "variable.parameter": hex(0x9cdcfe), "property": hex(0x9cdcfe), "operator": hex(0xd4d4d4),
+            "punctuation": hex(0xcccccc), "punctuation.bracket": hex(0xcccccc), "tag": hex(0x569cd6), "attribute": hex(0x9cdcfe),
+            "escape": hex(0xd7ba7d), "constructor": hex(0x4ec9b0), "label": hex(0xc8c8c8), "module": hex(0x4ec9b0), "namespace": hex(0x4ec9b0),
+        ])
+    static let lightModern = Pal(
+        name: "Light Modern", dark: false, bg: hex(0xffffff), panel: hex(0xf8f8f8), bar: hex(0xf8f8f8), border: hex(0xe5e5e5),
+        borderVariant: hex(0xe5e5e5), focus: hex(0x005fb8),
+        text: hex(0x3b3b3b), fg: hex(0x3b3b3b), muted: hex(0x616161), placeholder: hex(0x6e6e6e), accent: hex(0x005fb8),
+        selection: hex(0xadd6ff), currentLine: hex(0xeeeeee), lineNo: hex(0x6e7681), lineNoActive: hex(0x171184),
+        selectedRow: hex(0xe8e8e8), hover: hex(0xf2f2f2), searchMatch: hex(0xa8ac94, 0x80 / 255),
+        error: hex(0xc72e0f), warn: hex(0x8a6400), info: hex(0x005fb8), hint: hex(0x616161),
+        gitAdd: hex(0x2d883e), gitMod: hex(0x895503), gitDel: hex(0xad0707),
+        syntax: [
+            "keyword": hex(0x0000ff), "string": hex(0xa31515), "string.escape": hex(0xee0000), "string.special": hex(0x811f3f),
+            "function": hex(0x795e26), "function.method": hex(0x795e26), "type": hex(0x267f99), "comment": hex(0x008000),
+            "number": hex(0x098658), "boolean": hex(0x0000ff), "constant": hex(0x0070c1), "variable": hex(0x001080),
+            "variable.parameter": hex(0x001080), "property": hex(0x001080), "operator": hex(0x000000),
+            "punctuation": hex(0x3b3b3b), "punctuation.bracket": hex(0x3b3b3b), "tag": hex(0x800000), "attribute": hex(0xe50000),
+            "escape": hex(0xee0000), "constructor": hex(0x267f99), "label": hex(0x000000), "module": hex(0x267f99), "namespace": hex(0x267f99),
+        ])
     static let dracula = theme("Dracula", dark: true, bg: 0x282a36, fg: 0xf8f8f2, comment: 0x6272a4, accent: 0xbd93f9,
         red: 0xff5555, orange: 0xffb86c, yellow: 0xf1fa8c, green: 0x50fa7b, cyan: 0x8be9fd, blue: 0x8be9fd, purple: 0xbd93f9,
         syntax: ["keyword": 0xff79c6, "string": 0xf1fa8c, "function": 0x50fa7b, "function.method": 0x50fa7b, "type": 0x8be9fd, "number": 0xbd93f9,
@@ -193,8 +226,8 @@ func themeSelfTest() {
         return [s.redComponent, s.greenComponent, s.blueComponent].map { String(format: "%02x", Int(($0 * 255).rounded())) }.joined()
     }
 
-    precondition(Themes.builtin.count == 14 && Themes.all.count == 14, "14 themes, none loaded in tests: \(Themes.all.count)")
-    precondition(Set(Themes.all.map(\.name)).count == 14, "theme names are unique")
+    precondition(Themes.builtin.count == 16 && Themes.all.count == 16, "16 themes, none loaded in tests: \(Themes.all.count)")
+    precondition(Set(Themes.all.map(\.name)).count == 16, "theme names are unique")
     for p in Themes.builtin {
         precondition(p.dark == (Style.luminance(p.bg) < 0.2), "\(p.name): dark flag matches the background")
         precondition(Style.contrast(p.text, p.bg) >= 4.5, "\(p.name): text/bg \(Style.contrast(p.text, p.bg))")
@@ -241,10 +274,10 @@ private func themePickerSelfTest() {
     defer { d.removeObject(forKey: "themeDark"); d.removeObject(forKey: "themeLight"); Style.preview = nil }
     let dk = NSAppearance(named: .darkAqua)
     let (dn, ln) = (Themes.names(dark: true), Themes.names(dark: false))
-    precondition(dn.count + ln.count == 14 && !dn.isEmpty && !ln.isEmpty, "dark and light lists split all themes")
+    precondition(dn.count + ln.count == 16 && !dn.isEmpty && !ln.isEmpty, "dark and light lists split all themes")
     precondition(dn.allSatisfy { Themes.named($0, dark: true).name == $0 }, "the dark list holds only dark themes")
     precondition(ln.allSatisfy { Themes.named($0, dark: false).name == $0 }, "the light list holds only light themes")
-    precondition(Themes.rows.count == 14 && Themes.rows.allSatisfy { Themes.all[$0.tag].name == $0.title && $0.hint == (Themes.all[$0.tag].dark ? "dark" : "light") }, "picker rows")
+    precondition(Themes.rows.count == 16 && Themes.rows.allSatisfy { Themes.all[$0.tag].name == $0.title && $0.hint == (Themes.all[$0.tag].dark ? "dark" : "light") }, "picker rows")
 
     Themes.preview(Themes.dracula, current: Style.pal(dk))
     precondition(Style.pal(dk).name == "Dracula", "preview shows the theme")

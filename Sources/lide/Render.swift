@@ -44,7 +44,7 @@ func renderMain(args: [String]) -> Never {
     if !restricted { LSPHub.trustForThisRun(root) } // a flag the user typed: trusted until exit, not saved
     d.git.refresh()
     if let file { d.editor.open(file.hasPrefix("/") ? URL(fileURLWithPath: file) : root.appendingPathComponent(file)) }
-    d.window.setFrame(NSRect(x: 0, y: 0, width: 1200, height: 800), display: false)
+    d.window.setFrame(NSRect(x: 0, y: 0, width: 1280, height: 800), display: false)
     func spin(_ s: Double) { RunLoop.main.run(until: Date().addingTimeInterval(s)) }
     func wait(_ secs: Double, _ cond: () -> Bool) -> Bool {
         let end = Date().addingTimeInterval(secs)
@@ -109,7 +109,7 @@ func renderMain(args: [String]) -> Never {
         spin(0.5)
         shot("states-dark.png", dark: true)
         shot("states-light.png", dark: false)
-        d.window.setFrame(NSRect(x: 0, y: 0, width: 1200, height: 800), display: false)
+        d.window.setFrame(NSRect(x: 0, y: 0, width: 1280, height: 800), display: false)
     }
     for (s, name) in [(SettingsWindow.Section.editor, "editor"), (.appearance, "appearance"), (.servers, "servers")] {
         let w = d.settings.prepare(s)
@@ -163,7 +163,7 @@ private func renderHome(_ d: AppDelegate, root: URL, dir: String) -> Never {
     let defaults = UserDefaults(suiteName: suite)!
     defaults.set([root.path], forKey: "recentRoots")
     d.sessionDefaults = defaults // after headless = true, whose didSet clears it
-    d.window.setFrame(NSRect(x: 0, y: 0, width: 1200, height: 800), display: false)
+    d.window.setFrame(NSRect(x: 0, y: 0, width: 1280, height: 800), display: false)
     d.showHome()
     func shot(_ name: String, dark: Bool) {
         d.window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
