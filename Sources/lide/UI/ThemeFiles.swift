@@ -549,7 +549,7 @@ func themeFilesSelfTest() {
     Themes.dark = "Zed Test Dark"
     precondition(Style.pal(dk).name == "Zed Test Dark" && hx(Style.pal(dk).bg) == "282c33", "a loaded theme is picked")
     Themes.setLoaded([], errors: [])
-    precondition(Style.pal(dk).name == "One Dark" && Themes.dark == "Zed Test Dark", "file gone: default, pick kept for when it comes back")
+    precondition(Style.pal(dk).name == "Dark Modern" && Themes.dark == "Zed Test Dark", "file gone: default, pick kept for when it comes back")
     UserDefaults.standard.removeObject(forKey: "themeDark")
 
     // the app: reloading the folder lists a new file, a deleted picked file goes back to the default, a bad file is reported
@@ -568,7 +568,7 @@ func themeFilesSelfTest() {
     try? fm.removeItem(at: appDir.appendingPathComponent("z.json"))
     try? "{ not json".write(to: appDir.appendingPathComponent("bad.json"), atomically: true, encoding: .utf8)
     app.reloadThemeFiles(appDir)
-    precondition(Style.pal(dk).name == "One Dark" && !Themes.names(dark: true).contains("Zed Test Dark"), "deleted file: default again")
+    precondition(Style.pal(dk).name == "Dark Modern" && !Themes.names(dark: true).contains("Zed Test Dark"), "deleted file: default again")
     precondition(Themes.fileErrors.count == 1 && Themes.fileErrors[0].hasPrefix("bad.json:"), "a bad file is reported: \(Themes.fileErrors)")
     UserDefaults.standard.removeObject(forKey: "themeDark")
 

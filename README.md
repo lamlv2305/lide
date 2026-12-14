@@ -63,7 +63,7 @@ A folder must be trusted before lide starts a language server in it.
 
 ### Themes
 
-Pick a dark and a light theme in Settings > Appearance, or with the command palette ("Theme…"). lide uses the one that matches the macOS appearance.
+Pick a dark and a light theme in Settings > Appearance, or with the command palette ("Theme…"). lide uses the one that matches the macOS appearance. The defaults are Dark Modern and Light Modern, VS Code's colors.
 
 To add themes, put files in `~/.config/lide/themes` (Settings > Appearance > Open Themes Folder):
 

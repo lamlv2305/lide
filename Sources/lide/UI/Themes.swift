@@ -26,12 +26,15 @@ enum Themes {
     /// Their published body color is under 4.5:1 on their own background; kept as published.
     static let bodyExempt: Set<String> = ["Solarized Dark", "Solarized Light"]
 
+    /// Used until the user picks a theme, and when a picked one is gone (VS Code's look).
+    static var defaultDark: Pal { darkModern }
+    static var defaultLight: Pal { lightModern }
     static var dark: String {
-        get { UserDefaults.standard.string(forKey: "themeDark") ?? Style.oneDark.name }
+        get { UserDefaults.standard.string(forKey: "themeDark") ?? defaultDark.name }
         set { UserDefaults.standard.set(newValue, forKey: "themeDark"); Style.picks.reload() }
     }
     static var light: String {
-        get { UserDefaults.standard.string(forKey: "themeLight") ?? Style.oneLight.name }
+        get { UserDefaults.standard.string(forKey: "themeLight") ?? defaultLight.name }
         set { UserDefaults.standard.set(newValue, forKey: "themeLight"); Style.picks.reload() }
     }
 
@@ -52,7 +55,7 @@ enum Themes {
 
     /// The theme with this name for the dark or light slot; the default when the name is unknown or belongs to the other slot.
     static func named(_ name: String?, dark: Bool) -> Pal {
-        all.first { $0.name == name && $0.dark == dark } ?? (dark ? Style.oneDark : Style.oneLight)
+        all.first { $0.name == name && $0.dark == dark } ?? (dark ? defaultDark : defaultLight)
     }
 
     private static func mix(_ a: NSColor, _ b: NSColor, _ t: CGFloat) -> NSColor {
@@ -113,7 +116,7 @@ enum Themes {
     static let lightModern = Pal(
         name: "Light Modern", dark: false, bg: hex(0xffffff), panel: hex(0xf8f8f8), bar: hex(0xf8f8f8), border: hex(0xe5e5e5),
         borderVariant: hex(0xe5e5e5), focus: hex(0x005fb8),
-        text: hex(0x3b3b3b), fg: hex(0x3b3b3b), muted: hex(0x616161), placeholder: hex(0x6e6e6e), accent: hex(0x005fb8),
+        text: hex(0x3b3b3b), fg: hex(0x3b3b3b), muted: hex(0x616161), placeholder: hex(0x767676), accent: hex(0x005fb8), // muted: Light Modern's descriptionForeground equals its text; a gray keeps notes apart
         selection: hex(0xadd6ff), currentLine: hex(0xeeeeee), lineNo: hex(0x6e7681), lineNoActive: hex(0x171184),
         selectedRow: hex(0xe8e8e8), hover: hex(0xf2f2f2), searchMatch: hex(0xa8ac94, 0x80 / 255),
         error: hex(0xc72e0f), warn: hex(0x8a6400), info: hex(0x005fb8), hint: hex(0x616161),
@@ -243,20 +246,23 @@ func themeSelfTest() {
     precondition(palFingerprint(Style.oneLight) == "dark=0 bg=fafafaff panel=ebebecff bar=dcdcddff border=c9c9caff borderVariant=dfdfe0ff focus=5c78e2ff text=242529ff fg=383a42ff muted=58585aff placeholder=7c7d82ff accent=4560d6ff selection=5c78e23d currentLine=ebebecbf lineNo=a0a1a7ff lineNoActive=383a42ff selectedRow=d0d0d2ff hover=e2e2e3ff searchMatch=5c78e24d error=b8412fff warn=8a6400ff info=3d54c4ff hint=5a6b85ff gitAdd=3f7d34ff gitMod=8a6400ff gitDel=b8412fff attribute=5b79e3ff boolean=ad6e25ff comment=a2a3a7ff constant=c18401ff constructor=5b79e3ff escape=7c7d82ff function=5b79e3ff function.method=5b79e3ff keyword=a449abff label=5c78e2ff module=383a42ff namespace=383a42ff number=ad6e25ff operator=3882b7ff property=d3604fff punctuation=383a42ff punctuation.bracket=4d4f52ff string=649f57ff string.escape=7c7d82ff string.special=ad6e25ff tag=5b79e3ff type=3882b7ff variable=242529ff variable.parameter=383a42ff", "One Light unchanged: \(palFingerprint(Style.oneLight))")
 
     // prefs
-    precondition(Style.pal(dk).name == "One Dark" && Style.pal(lt).name == "One Light", "default picks")
+    precondition(Style.pal(dk).name == "Dark Modern" && Style.pal(lt).name == "Light Modern", "default picks")
     Themes.dark = "Dracula"
     precondition(Style.pal(dk).name == "Dracula" && hx(Style.pal(dk).bg) == "282a36", "dark pick follows the setter")
-    precondition(Style.pal(lt).name == "One Light", "the light pick is untouched")
+    precondition(Style.pal(lt).name == "Light Modern", "the light pick is untouched")
     Themes.dark = "No Such Theme"
-    precondition(Style.pal(dk).name == "One Dark", "unknown name falls back to the default")
+    precondition(Style.pal(dk).name == "Dark Modern", "unknown name falls back to the default")
     Themes.dark = "Solarized Light"
-    precondition(Style.pal(dk).name == "One Dark", "a light theme in the dark slot falls back")
+    precondition(Style.pal(dk).name == "Dark Modern", "a light theme in the dark slot falls back")
     d.set("Nord", forKey: "themeDark") // not through the setter
     precondition(Style.pal(dk).name == "Nord", "a direct UserDefaults write is picked up")
     d.set("Gruvbox Light", forKey: "themeLight")
     precondition(Style.pal(lt).name == "Gruvbox Light", "light pick follows a direct write")
     d.removeObject(forKey: "themeDark"); d.removeObject(forKey: "themeLight")
-    precondition(Style.pal(dk).name == "One Dark" && Style.pal(lt).name == "One Light", "removing the keys goes back to the defaults")
+    precondition(Style.pal(dk).name == "Dark Modern" && Style.pal(lt).name == "Light Modern", "removing the keys goes back to the defaults")
+    Themes.dark = "One Dark"
+    precondition(Style.pal(dk).name == "One Dark", "a saved One Dark pick (the old default) is kept")
+    d.removeObject(forKey: "themeDark")
     Style.preview = Themes.monokai
     precondition(Style.pal(dk).name == "Monokai" && Style.pal(lt).name == "Monokai", "preview wins")
     Style.preview = nil
@@ -282,13 +288,13 @@ private func themePickerSelfTest() {
     Themes.preview(Themes.dracula, current: Style.pal(dk))
     precondition(Style.pal(dk).name == "Dracula", "preview shows the theme")
     Themes.cancelPreview()
-    precondition(Style.pal(dk).name == "One Dark" && d.string(forKey: "themeDark") == nil, "cancel goes back, nothing saved")
-    Themes.preview(Style.oneDark, current: Style.pal(dk))
+    precondition(Style.pal(dk).name == "Dark Modern" && d.string(forKey: "themeDark") == nil, "cancel goes back, nothing saved")
+    Themes.preview(Themes.darkModern, current: Style.pal(dk))
     precondition(Style.preview == nil, "previewing the current theme needs no preview")
 
     Themes.preview(Themes.solarizedLight, current: Style.pal(dk))
     Themes.pick(Themes.solarizedLight)
-    precondition(Themes.light == "Solarized Light" && Themes.dark == "One Dark" && Style.preview == nil, "a light theme is saved as the light pick, preview ends")
+    precondition(Themes.light == "Solarized Light" && Themes.dark == "Dark Modern" && Style.preview == nil, "a light theme is saved as the light pick, preview ends")
     Themes.pick(Themes.nord)
     precondition(Themes.dark == "Nord" && Themes.light == "Solarized Light" && Style.pal(dk).name == "Nord", "a dark theme is saved as the dark pick")
 
