@@ -93,9 +93,11 @@ extension EditorArea {
         let caret = d.textView.selectedRange().location
         let ws = d.wordStart(caret), p = d.position(caret)
         ui.compToken += 1
+        ui.askedAt = ws
         let token = ui.compToken
         c.completion(url: d.url, line: p["line"] ?? 0, col: p["character"] ?? 0, trigger: trigger) { [weak self, weak d] list in
             guard let self, let d, token == self.ui.compToken, self.current === d else { return }
+            self.ui.askedAt = nil
             self.ui.items = list.items
             self.ui.incomplete = list.isIncomplete
             self.ui.wordStart = ws
@@ -152,7 +154,7 @@ extension EditorArea {
     }
 
     func closeCompletion() {
-        ui.compWork?.cancel()
+        ui.askedAt = nil
         ui.compToken += 1
         ui.list?.removeFromSuperview()
         ui.list = nil

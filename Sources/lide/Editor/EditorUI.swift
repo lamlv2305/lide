@@ -42,7 +42,7 @@ final class EditorUIState {
     var wordStart = 0
     var incomplete = false
     var compToken = 0
-    var compWork: DispatchWorkItem? // completion asked a moment after a word letter is typed
+    var askedAt: Int? // word start of the completion request on its way, so typing on does not ask again
 }
 
 // MARK: text helpers

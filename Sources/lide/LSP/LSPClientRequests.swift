@@ -98,7 +98,8 @@ extension LSPClient {
             mine = self.request(method, params, decode: decode) { [weak self] r in
                 guard let self, self.latest[kind] == mine else { return }
                 self.latest[kind] = nil
-                if self.editSeq[uri] ?? 0 == seq { done(r) }
+                // completion answers stay useful after more typing: the list is filtered by what is typed when it lands
+                if self.editSeq[uri] ?? 0 == seq || kind == "completion" { done(r) }
             }
             self.latest[kind] = mine
         }

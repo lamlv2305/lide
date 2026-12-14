@@ -34,8 +34,14 @@ func runUICheck(path: String) -> Int32 {
     NSApplication.shared.setActivationPolicy(.prohibited)
     Bench.active = false
     let hub = LSPHub.shared
-    hub.reset(root: src.deletingLastPathComponent())
-    LSPHub.trustForThisRun(src.deletingLastPathComponent()) // a headless flag the user started: trusted until the process ends, not saved
+    var root = src.deletingLastPathComponent() // the project: nearest folder up with a package file, else the file's own
+    var up = root
+    while up.path != "/" {
+        if ["Package.swift", "go.mod", "Cargo.toml", "package.json"].contains(where: { FileManager.default.fileExists(atPath: up.appendingPathComponent($0).path) }) { root = up; break }
+        up = up.deletingLastPathComponent()
+    }
+    hub.reset(root: root)
+    LSPHub.trustForThisRun(root) // a headless flag the user started: trusted until the process ends, not saved
     let area = EditorArea()
     let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 700), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
     window.appearance = NSAppearance(named: .darkAqua)
@@ -191,6 +197,46 @@ func runUICheck(path: String) -> Int32 {
     if again { area.ui.list?.pick() }
     let line = d.ns.substring(with: d.ns.lineRange(for: NSRange(location: at, length: 0))).trimmingCharacters(in: .whitespacesAndNewlines)
     report("completion", listed && hasName && again && line.contains("_ = " + plan.name), listed ? "list has \(plan.name): \(hasName); Tab on '\(partial)' -> '\(line.suffix(70))'" : "no list in 30 s")
+
+    // completion while typing: the list opens, then each letter refilters at once (no wait for the server)
+    let start0 = "_ = " + String(plan.name.prefix(2)) + "; "
+    tv.insertText(start0, replacementRange: NSRange(location: at, length: 0))
+    var caret = at + (start0 as NSString).length - 2
+    tv.setSelectedRange(NSRange(location: caret, length: 0))
+    let t0 = Date()
+    area.triggerCompletion()
+    let opened = wait(30) { area.ui.list != nil && !area.ui.shown.isEmpty }
+    let firstMs = Int(Date().timeIntervalSince(t0) * 1000)
+    var stale = 0
+    for ch in plan.name.dropFirst(2).prefix(4) { // a fast typist: a letter every 40 ms
+        tv.insertText(String(ch), replacementRange: NSRange(location: caret, length: 0)); caret += 1
+        let typed = d.ns.substring(with: NSRange(location: area.ui.wordStart, length: caret - area.ui.wordStart)).lowercased()
+        if area.ui.shown.isEmpty || !area.ui.shown.allSatisfy({ $0.label.lowercased().contains(typed) }) { stale += 1 }
+        _ = wait(0.04) { false }
+    }
+    let t1 = Date()
+    let settled = wait(10) { area.ui.list != nil && area.ui.shown.contains { $0.label.contains(plan.name) } }
+    report("completion typing", opened && stale == 0 && settled,
+           "first list \(firstMs) ms; stale after \(stale) of 4 keys; name listed \(Int(Date().timeIntervalSince(t1) * 1000)) ms after the last key")
+    area.closeCompletion()
+
+    // completion while typing without a pause: the list should show before the typing stops
+    let start1 = "_ = l; "
+    tv.insertText(start1, replacementRange: NSRange(location: at, length: 0))
+    caret = at + (start1 as NSString).length - 2
+    tv.setSelectedRange(NSRange(location: caret, length: 0))
+    let t2 = Date()
+    var shownAt: Int?
+    for ch in plan.name.dropFirst(1).prefix(6) { // a letter every 60 ms, as the key path does it
+        tv.insertText(String(ch), replacementRange: NSRange(location: caret, length: 0)); caret += 1
+        if area.ui.list == nil { area.autoComplete(d) }
+        _ = wait(0.06) { false }
+        if shownAt == nil, area.ui.list != nil { shownAt = Int(Date().timeIntervalSince(t2) * 1000) }
+    }
+    let typingMs = Int(Date().timeIntervalSince(t2) * 1000)
+    if shownAt == nil, wait(10, { area.ui.list != nil }) { shownAt = Int(Date().timeIntervalSince(t2) * 1000) }
+    report("completion no pause", (shownAt ?? .max) < typingMs, "typing took \(typingMs) ms; list shown at \(shownAt.map { "\($0) ms" } ?? "never")")
+    area.closeCompletion()
 
     // find bar: opens, counts, steps
     area.showFind()

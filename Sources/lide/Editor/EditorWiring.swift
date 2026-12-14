@@ -157,15 +157,7 @@ extension EditorArea {
             let caret = d.textView.selectedRange().location
             if caret > 0, d.ns.character(at: caret - 1) == 46 { triggerCompletion(trigger: ".") }
             else if caret > 1, d.lang == .rust, d.ns.character(at: caret - 1) == 58, d.ns.character(at: caret - 2) == 58 { triggerCompletion(trigger: ":") }
-            else if let e = NSApp?.currentEvent, Self.typingCompletes(e.characters, e.modifierFlags, d, caret: caret) {
-                ui.compWork?.cancel()
-                let w = DispatchWorkItem { [weak self, weak d] in // only if the caret is still right after that letter
-                    guard let self, let d, self.current === d, d.textView.selectedRange() == NSRange(location: caret, length: 0) else { return }
-                    self.triggerCompletion()
-                }
-                ui.compWork = w
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: w)
-            }
+            else if let e = NSApp?.currentEvent, Self.typingCompletes(e.characters, e.modifierFlags, d, caret: caret) { autoComplete(d) }
         }
         if NSApp?.currentEvent?.type == .keyDown, !d.large { signatureAfterEdit(d) }
         if !findBar.isHidden {
@@ -174,6 +166,13 @@ extension EditorArea {
             ui.findWork = w
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.2, execute: w)
         }
+    }
+
+    /// A word letter was typed and no list is open: ask now, unless an answer for this word is already on its way
+    /// (it is filtered by what was typed when it lands, and dropped if the caret left the word).
+    func autoComplete(_ d: Doc) {
+        if ui.askedAt == d.wordStart(d.textView.selectedRange().location) { return }
+        triggerCompletion()
     }
 
     /// A key that typed a plain word letter (no Cmd/Ctrl, not mid input method) into a word that is not a number asks for completion.
