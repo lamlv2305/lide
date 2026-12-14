@@ -43,8 +43,8 @@ One coder, two tasks in order (same files: Style.swift, main.swift).
 
 ## Status board
 - [x] t1 theme model + built-ins + repaint - merged deea22c (selftest ok)
-- [ ] t2 pickers (Settings + palette) - merged <sha>
-- [ ] security-reviewer: skipped? (no risk area: no deps, no I/O in phase 1) - decide at Gate
+- [x] t2 pickers (Settings + palette) - merged da4c822 (selftest ok)
+- [x] security-reviewer: skipped for phase 1 (no risk area: no deps, no file/network I/O, only UserDefaults prefs); runs in phase 2 (parses untrusted files)
 - [ ] verifier: all phase 1 Done checks PASS
 - [ ] reviewer: SHIP
-Status: BUILDING (plan approved by human 2026-12-14)
+Status: VERIFYING
