@@ -645,12 +645,12 @@ private func serverAfterPathSelfTest(_ tmp: URL) {
     FileManager.default.createFile(atPath: fake.path, contents: Data("#!/bin/sh\nexit 0\n".utf8), attributes: [.posixPermissions: 0o755])
     let src = dir.appendingPathComponent("a.py")
     try? "x = 1\n".write(to: src, atomically: true, encoding: .utf8)
-    defer {
+    func restore() {
         hub.shutdown(); hub.root = savedRoot; ServerPaths.set(second, nil); Bench.active = savedBench
         if let s = savedTrust { defaults.set(s, forKey: key) } else { defaults.removeObject(forKey: key) }
     }
     hub.root = dir
-    precondition(LSPHub.trust(dir), "trust the temp root")
+    guard LSPHub.trust(dir) else { restore(); preconditionFailure("trust the temp root") }
     let area = EditorArea()
     area.open(src) // PATH not resolved yet in --selftest: the attach waits
     let loaded = Date(timeIntervalSinceNow: 5)
@@ -660,8 +660,10 @@ private func serverAfterPathSelfTest(_ tmp: URL) {
     hub.resolvePath { resolved = true }
     let end = Date(timeIntervalSinceNow: 20)
     while !resolved && Date() < end { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05)) }
+    let skipped = hub.find(first) != nil, statuses = hub.statuses
+    restore() // before any precondition: a failed check must not leave the temp root trusted
+    if skipped { print("server after PATH: SKIPPED (\(first) is installed)"); return }
     precondition(resolved, "PATH resolved")
-    guard hub.find(first) == nil else { print("server after PATH: SKIPPED (\(first) is installed)"); return }
-    precondition(hub.statuses[first] == nil && hub.statuses[second] != nil,
-                 "after PATH is known the installed \(second) starts, not the listed-first \(first): \(hub.statuses)")
+    precondition(statuses[first] == nil && statuses[second] != nil,
+                 "after PATH is known the installed \(second) starts, not the listed-first \(first): \(statuses)")
 }

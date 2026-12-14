@@ -524,7 +524,9 @@ final class LSPClient {
         }
         request(method, params, decode: { ($0 as? [String: Any])?["data"] as? [Int] }) { [weak self, weak d] data in
             guard let self, let d, d.version == v, let data else { return } // drop stale replies
-            if data.isEmpty && length > 0 && retry < 4 { // sourcekit-lsp answers [] until it has the build settings, and sends no refresh
+            // sourcekit-lsp sometimes answers [] at first and sends no refresh (seen in renders; cause unknown).
+            // ponytail: gives up after 1+2+4+8 s; basic colors until the next edit if the server is slower than that
+            if data.isEmpty && length > 0 && retry < 4 {
                 DispatchQueue.main.asyncAfter(deadline: .now() + Double(1 << retry)) { [weak self, weak d] in
                     if let self, let d, d.version == v { self.requestTokens(d, retry: retry + 1) }
                 }
@@ -707,7 +709,7 @@ final class LSPClient {
         var result: Any = NSNull()
         if method == "workspace/configuration", let items = (params as? [String: Any])?["items"] as? [Any] {
             result = items.map { _ in ["semanticTokens": true] }
-        } else if method == "workspace/semanticTokens/refresh" { // e.g. sourcekit-lsp once it has the build settings
+        } else if method == "workspace/semanticTokens/refresh" { // the server's colors changed (spec); sourcekit-lsp was not seen sending it
             for od in open.values { if let d = od.doc { requestTokens(d) } }
         } else if method == "workspace/applyEdit" {
             let edit = LSPDecode.workspaceEdit((params as? [String: Any])?["edit"])
