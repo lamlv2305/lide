@@ -1,9 +1,9 @@
 import AppKit
 
-/// VS Code's activity bar: a 48px icon strip left of the side panel.
+/// VS Code's activity bar: a 40px icon strip left of the side panel, thin icons.
 final class ActivityBar: StyledView {
     enum Item: CaseIterable { case explorer, search, git, settings }
-    static let width: CGFloat = 48
+    static let width: CGFloat = 40
     var panelShown = true { didSet { needsDisplay = true } } // the explorer icon is marked while the panel shows
     var gitCount = 0 { didSet { needsDisplay = true } } // changed files, as a badge
     var onClick: (Item, NSRect) -> Void = { _, _ in }
@@ -40,13 +40,15 @@ final class ActivityBar: StyledView {
             let r = rect(i), on = i == .explorer && panelShown
             if on { p.focus.setFill(); NSRect(x: 0, y: r.minY, width: 2, height: r.height).fill() }
             let c = on || hover == i ? p.text : p.muted
-            Style.symbol(symbol(i), 20, c)?.draw(in: NSRect(x: r.midX - 12, y: r.midY - 12, width: 24, height: 24))
+            if let img = Style.symbol(symbol(i), 16, c, weight: .light) { // natural size, centered: no stretching
+                img.draw(in: NSRect(x: (r.midX - img.size.width / 2).rounded(), y: (r.midY - img.size.height / 2).rounded(), width: img.size.width, height: img.size.height))
+            }
             if i == .git && gitCount > 0 {
-                let s = gitCount > 99 ? "99+" : "\(gitCount)", f = NSFont.systemFont(ofSize: 9, weight: .semibold)
-                let w = max(16, ceil((s as NSString).size(withAttributes: [.font: f]).width) + 8)
-                let b = NSRect(x: r.maxX - 8 - w, y: r.maxY - 24, width: w, height: 16)
-                p.focus.setFill(); NSBezierPath(roundedRect: b, xRadius: 8, yRadius: 8).fill()
-                ShadControl.text(s, 9, .semibold, .white, in: b)
+                let s = gitCount > 99 ? "99+" : "\(gitCount)", f = NSFont.systemFont(ofSize: 8, weight: .semibold)
+                let w = max(14, ceil((s as NSString).size(withAttributes: [.font: f]).width) + 6)
+                let b = NSRect(x: r.maxX - 5 - w, y: r.maxY - 19, width: w, height: 14)
+                p.focus.setFill(); NSBezierPath(roundedRect: b, xRadius: 7, yRadius: 7).fill()
+                ShadControl.text(s, 8, .semibold, .white, in: b)
             }
         }
     }
