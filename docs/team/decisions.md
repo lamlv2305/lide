@@ -55,3 +55,9 @@
 - Rejected: window.appearance toggle to force repaint (breaks follow-system, misses syntax); full hand-written Pal per theme (3x data, invented colors); bundled JSON resources now (phase 2 adds parsing); defaults write for proofs (touches user prefs).
 - Risks accepted: derived UI colors may look a bit off vs each theme's own app (leader; contrast test bounds it). Gutter follows theme for all themes, One Dark/Light gutters change (human chose A). Solarized Light body text 4.13:1 kept as published, exempt by name (human delegated, leader chose: fidelity to the theme over a modified color).
 - Negative rounds: 2, final verdict: PASS-with-fixes (fixes applied).
+
+## 2026-12-14 Home screen plan
+- Chosen: pure decideLaunch + one applyLaunch used by startup and test; HomeView as sibling of split (split hidden); Start + Recent clickable, Shortcuts text-only with keys from menu keyHint; hidden on openRoot and when a doc shows; --render --home.
+- Rejected: overlay inside editor area (empty tree pane beside it); clickable Go to File / Find in Files (no-op without folder); show after last tab closes (human: only on start); New File (no untitled docs in lide).
+- Risks accepted: brief home flash when Finder opens a file after the window exists (leader; better than today's stuck sheet).
+- Negative rounds: 2, final verdict: PASS-with-fixes (fixes applied).

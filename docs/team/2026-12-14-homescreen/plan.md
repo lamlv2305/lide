@@ -22,4 +22,4 @@ One coder, one task: h1 (all in main.swift, Chrome.swift, new UI/Home.swift, Ren
 - [ ] security-reviewer: not needed (no risk area) - confirm at Gate
 - [ ] verifier: all Done checks PASS
 - [ ] reviewer: SHIP
-Status: PLANNED
+Status: PLANNED (gated, waiting for human approval; builds after themes phase 1 merges)
