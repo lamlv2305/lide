@@ -290,7 +290,7 @@ final class SettingsWindow: NSObject, NSTableViewDataSource, NSTableViewDelegate
     private func themePopUp(dark: Bool) -> NSPopUpButton {
         let p = NSPopUpButton()
         p.addItems(withTitles: Themes.names(dark: dark))
-        p.selectItem(withTitle: (dark ? Themes.dark : Themes.light))
+        p.selectItem(withTitle: Themes.named(dark ? Themes.dark : Themes.light, dark: dark).name) // the theme in use, also when a picked file is gone
         p.tag = dark ? 1 : 0
         p.target = self
         p.action = #selector(themeChanged)

@@ -480,6 +480,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             guard let self, let p = theme(i) else { return }
             Themes.pick(p)
             self.themeChanged()
+            self.settings.refresh()
             if p.dark != cur.dark { self.rootView.status.flash("Saved as \(p.dark ? "dark" : "light") theme") }
         }
     }

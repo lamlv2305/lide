@@ -60,9 +60,8 @@ final class HomeView: StyledView {
     /// Title and key hint of every action row, for tests.
     var labels: [(String, String)] { (start + shortcuts).map { ($0.title, $0.hint) } }
     private var rows: [HomeRow] = []
-    private var headers: [(String, CGFloat)] = []
+    private(set) var headers: [(String, CGFloat)] = []
     private var titleY: CGFloat = 0
-    private var emptyY: CGFloat?
 
     private func rebuild() {
         rows.forEach { $0.removeFromSuperview() }
@@ -76,19 +75,19 @@ final class HomeView: StyledView {
         let colW = min(520, bounds.width - 48), x = ((bounds.width - colW) / 2).rounded()
         let startH: CGFloat = 36, rowH: CGFloat = 28
         func block(_ n: Int, _ h: CGFloat, _ gap: CGFloat) -> CGFloat { 26 + CGFloat(max(n, 1)) * (h + gap) + 12 }
-        let total = 56 + block(start.count, startH, 6) + block(recent.count, rowH, 0) + block(shortcuts.count, rowH, 0)
+        let total = 56 + block(start.count, startH, 6) + (recent.isEmpty ? 0 : block(recent.count, rowH, 0)) + block(shortcuts.count, rowH, 0)
         var y = max(24, ((bounds.height - total) / 3).rounded())
         titleY = y + 20; y += 56
-        headers = []; emptyY = nil
+        headers = []
         var i = 0
         func section(_ name: String, _ n: Int, _ h: CGFloat, _ gap: CGFloat) {
             headers.append((name, y + 10)); y += 26
             for _ in 0..<n { rows[i].frame = NSRect(x: x, y: y, width: colW, height: h); i += 1; y += h + gap }
-            if n == 0 { emptyY = y + h / 2; y += h }
+            if n == 0 { y += h }
             y += 12
         }
         section("Start", start.count, startH, 6)
-        section("Recent", recent.count, rowH, 0)
+        if !recent.isEmpty { section("Recent", recent.count, rowH, 0) } // hidden when empty
         section("Shortcuts", shortcuts.count, rowH, 0)
     }
 
@@ -98,7 +97,6 @@ final class HomeView: StyledView {
         let colW = min(520, bounds.width - 48), x = ((bounds.width - colW) / 2).rounded()
         Style.text("lide", x: x, midY: titleY, font: .systemFont(ofSize: 30, weight: .semibold), color: p.text)
         for (name, midY) in headers { Style.text(name, x: x + Style.s12, midY: midY, font: .systemFont(ofSize: 12, weight: .semibold), color: p.muted) }
-        if let y = emptyY { Style.text("No recent folders", x: x + Style.s12, midY: y, font: Style.ui, color: p.muted) }
     }
 }
 
@@ -238,10 +236,11 @@ func homeSelfTest() {
     precondition(!d2.homeShown, "home stays gone")
 
     // e) a file opened with home up (like the servers.json editor) removes it
-    UserDefaults.standard.set(gone.path, forKey: "lastRoot") // d2 saved proj
     let d3 = app(recents: [])
     d3.applyLaunch([])
     precondition(d3.homeShown && d3.rootView.home.recent.isEmpty, "home with no recents")
+    d3.rootView.home.frame = NSRect(x: 0, y: 0, width: 800, height: 600); d3.rootView.home.layout()
+    precondition(d3.rootView.home.headers.map(\.0) == ["Start", "Shortcuts"], "Recent is hidden when empty: \(d3.rootView.home.headers.map(\.0))")
     _ = d3.editor.open(note)
     precondition(!d3.homeShown && !d3.rootView.split.isHidden, "opening a document removes home")
     print("home selftest ok")
