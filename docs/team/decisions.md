@@ -49,3 +49,9 @@
 ## 2026-12-11 Revert r7 that slipped in with r10 merge; accept Replace All apply cost
 - r7 commit 3c93faa rode in with the r10 merge (same worktree branch). Reverted per the earlier decision. Lesson: check `git log feat..branch` before each merge.
 - Replace All: build off main, apply as ONE edit from first to last match -> ~0.5 s main block for thousands of matches in 0.8-2 MB files (reparse + LSP edit of span). Accepted: rare explicit action, capped by 8 MB, correct result, one undo step. Upgrade path: per-match edits in one undo group with batched reparse. Who: leader.
+
+## 2026-12-14 Themes phase 1 plan (built-in themes + picker)
+- Chosen: Pal gets a name; 14 built-ins in Swift; new themes via a builder that derives UI-only colors from published base colors; two prefs (dark/light pick) cached in statics, rebuilt on UserDefaults change; one themeChanged() repaint (painted reset, not whole-doc highlight) proven by an offscreen-window self test; palette preview cleaned up by one onClose(picked:) on every hide path; --render gets --theme-dark/--theme-light.
+- Rejected: window.appearance toggle to force repaint (breaks follow-system, misses syntax); full hand-written Pal per theme (3x data, invented colors); bundled JSON resources now (phase 2 adds parsing); defaults write for proofs (touches user prefs).
+- Risks accepted: derived UI colors may look a bit off vs each theme's own app (leader; contrast test bounds it). Gutter color change for defaults and Solarized Light 4.13:1 exemption: ESCALATED to human.
+- Negative rounds: 2, final verdict: PASS-with-fixes (fixes applied).
