@@ -17,7 +17,8 @@ final class LSPHub {
     private(set) var statuses: [String: LSPStatus] = [:]
     private(set) var diagnostics: [URL: [LSPDiagnostic]] = [:]
     private var clients: [String: LSPClient] = [:]
-    private var path: [String]? // as found, before sanitizePath
+    private var path: [String]? { didSet { searchDirs = nil } } // as found, before sanitizePath
+    private var searchDirs: (root: String?, dirs: [String])? // path after sanitizePath, for this root (find runs often: Lang.server)
     private var waiting: [() -> Void] = []
     private struct Restricted { weak var doc: Doc?; var server: (cmd: String, args: [String])?; var langId: String? }
     private var restricted: [Restricted] = []
@@ -87,7 +88,8 @@ final class LSPHub {
             return FileManager.default.isExecutableFile(atPath: p) ? p : nil
         }
         guard let path else { return nil }
-        return sanitizePath(path, root: root).lazy.map { $0 + "/" + cmd }.first(where: FileManager.default.isExecutableFile)
+        if searchDirs == nil || searchDirs?.root != root?.path { searchDirs = (root?.path, sanitizePath(path, root: root)) }
+        return searchDirs!.dirs.lazy.map { $0 + "/" + cmd }.first(where: FileManager.default.isExecutableFile)
     }
 
     /// Binary of the running server for cmd, nil when none was started.
