@@ -366,7 +366,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         tree.setRoot(url)
         window.title = url.lastPathComponent
         rootView.titleBar.project = url.lastPathComponent
-        UserDefaults.standard.set(url.path, forKey: "lastRoot")
+        if !headless { UserDefaults.standard.set(url.path, forKey: "lastRoot") } // --render and tests keep the user's
         if search.root?.path != url.path { saveSession() } // the folder being left
         noteRecent(url)
         git.root = url
