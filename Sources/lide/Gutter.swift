@@ -38,9 +38,6 @@ final class OverlayScrollView: NSScrollView {
 /// Line numbers plus VS Code style change bars, drawn left of the editor.
 final class Gutter: NSRulerView {
     weak var doc: Doc?
-    static let numberColor = Theme.hex(0x858585), currentColor = Theme.hex(0xC6C6C6)
-    static let addedColor = Theme.hex(0x487E02), modifiedColor = Theme.hex(0x1B81A8), deletedColor = Theme.hex(0xF14C4C)
-
     init(doc: Doc) {
         self.doc = doc
         super.init(scrollView: doc.scroll, orientation: .verticalRuler)
@@ -110,7 +107,7 @@ final class Gutter: NSRulerView {
             }
             let y = r.minY + origin
             let label = NSAttributedString(string: String(line + 1), attributes: [
-                .font: font, .foregroundColor: line == current ? Gutter.currentColor : Gutter.numberColor,
+                .font: font, .foregroundColor: line == current ? pal.lineNoActive : pal.lineNo,
             ])
             let s = label.size()
             label.draw(at: NSPoint(x: ruleThickness - 14 - s.width, y: y + (r.height - s.height) / 2))
@@ -119,10 +116,10 @@ final class Gutter: NSRulerView {
                 pal.severity(sev).setFill()
                 NSBezierPath(ovalIn: NSRect(x: 7, y: y + (r.height - 6) / 2, width: 6, height: 6)).fill()
             }
-            if d.marks.added.contains(line) { Gutter.addedColor.setFill(); bar.fill() }
-            if d.marks.modified.contains(line) { Gutter.modifiedColor.setFill(); bar.fill() }
+            if d.marks.added.contains(line) { pal.gitAdd.setFill(); bar.fill() }
+            if d.marks.modified.contains(line) { pal.gitMod.setFill(); bar.fill() }
             if d.marks.deleted.contains(line) {
-                Gutter.deletedColor.setFill()
+                pal.gitDel.setFill()
                 let t = NSBezierPath()
                 t.move(to: NSPoint(x: ruleThickness - 7, y: y - 4))
                 t.line(to: NSPoint(x: ruleThickness - 1, y: y))

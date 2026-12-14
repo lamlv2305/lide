@@ -5,7 +5,7 @@ import AppKit
     try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     func shot(_ name: String, _ w: CGFloat, _ h: CGFloat, dark: Bool, pad: CGFloat = 0, _ make: (Pal) -> NSView) {
         let app = NSAppearance(named: dark ? .darkAqua : .aqua)!
-        let p = dark ? Style.oneDark : Style.oneLight
+        let p = Style.pal(app)
         let host = StyledView(frame: NSRect(x: 0, y: 0, width: w + 2 * pad, height: h + 2 * pad))
         host.appearance = app; host.wantsLayer = true
         host.layer?.backgroundColor = (pad > 0 ? p.bg : .clear).cgColor
@@ -19,7 +19,7 @@ import AppKit
         host.cacheDisplay(in: host.bounds, to: rep)
         try? rep.representation(using: .png, properties: [:])?.write(to: dir.appendingPathComponent("\(name)-\(dark ? "dark" : "light").png"))
     }
-    let fileIcon = Style.symbol("doc.text", 13, Style.oneDark.muted)
+    let fileIcon = Style.symbol("doc.text", 13, Style.pal(NSAppearance(named: .darkAqua)).muted)
     for dark in [true, false] {
         shot("tabbar", 720, Style.tabH, dark: dark) { _ in
             let t = TabBar(frame: NSRect(x: 0, y: 0, width: 720, height: Style.tabH))

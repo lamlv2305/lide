@@ -151,6 +151,7 @@ func selfTest() {
     precondition(goCaps.contains("\"http://x\"|string") && goCaps.contains("// note|comment"), "// inside a string stays a string: \(goCaps)")
     syntaxSelfTest()
     searchSelfTest()
+    themeSelfTest()
     let porcelain = Data("M  a.go\u{0}?? docs/new.md\u{0}R  src/new.go\u{0}src/old.go\u{0} D gone.go\u{0}UU src/c.go\u{0}A  added.go\u{0}!! node_modules/\u{0}!! .env\u{0}".utf8)
     let (st, ign) = GitStatus.parse(porcelain)
     precondition(ign == ["node_modules", ".env"], "ignored: \(ign)")

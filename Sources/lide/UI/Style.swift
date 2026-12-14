@@ -2,6 +2,7 @@ import AppKit
 
 // Zed One Dark / One Light tokens, fonts and spacing. Views read colors via `pal` (follows effectiveAppearance).
 struct Pal {
+    let name: String
     let dark: Bool
     let bg, panel, bar, border, borderVariant, focus: NSColor
     let text, fg, muted, placeholder, accent: NSColor
@@ -25,7 +26,7 @@ func hex(_ v: UInt32, _ a: CGFloat = 1) -> NSColor {
 
 enum Style {
     static let oneDark = Pal(
-        dark: true, bg: hex(0x282c33), panel: hex(0x2f343e), bar: hex(0x3b414d), border: hex(0x464b57),
+        name: "One Dark", dark: true, bg: hex(0x282c33), panel: hex(0x2f343e), bar: hex(0x3b414d), border: hex(0x464b57),
         borderVariant: hex(0x363c46), focus: hex(0x47679e),
         text: hex(0xdce0e5), fg: hex(0xacb2be), muted: hex(0xa9afbc), placeholder: hex(0x878a98), accent: hex(0x74ade8),
         selection: hex(0x74ade8, 0x3d / 255), currentLine: hex(0x2f343e, 0xbf / 255), lineNo: hex(0x4e5a5f), lineNoActive: hex(0xd0d4da),
@@ -43,7 +44,7 @@ enum Style {
 
     // ponytail: light values not in the brief (placeholder, error, warn, hover, line numbers) are picked by eye for >= 4.5:1 text.
     static let oneLight = Pal(
-        dark: false, bg: hex(0xfafafa), panel: hex(0xebebec), bar: hex(0xdcdcdd), border: hex(0xc9c9ca),
+        name: "One Light", dark: false, bg: hex(0xfafafa), panel: hex(0xebebec), bar: hex(0xdcdcdd), border: hex(0xc9c9ca),
         borderVariant: hex(0xdfdfe0), focus: hex(0x5c78e2),
         text: hex(0x242529), fg: hex(0x383a42), muted: hex(0x58585a), placeholder: hex(0x7c7d82), accent: hex(0x4560d6),
         selection: hex(0x5c78e2, 0x3d / 255), currentLine: hex(0xebebec, 0xbf / 255), lineNo: hex(0xa0a1a7), lineNoActive: hex(0x383a42),
@@ -62,8 +63,27 @@ enum Style {
     /// Color that follows light/dark (also in temporary attributes and layer-free drawing).
     static func dyn(_ f: @escaping (Pal) -> NSColor) -> NSColor { NSColor(name: nil) { f(pal($0)) } }
 
+    /// The dark and light pick from the themeDark / themeLight prefs, kept ready so pal() never reads UserDefaults.
+    final class Picks {
+        private let lock = NSLock()
+        private var d = Style.oneDark, l = Style.oneLight
+        init() {
+            reload()
+            // writes that skip the Themes setters (tests, defaults tool) come through here
+            NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: nil) { [weak self] _ in self?.reload() }
+        }
+        func reload() {
+            let (nd, nl) = (Themes.named(Themes.dark, dark: true), Themes.named(Themes.light, dark: false))
+            lock.lock(); (d, l) = (nd, nl); lock.unlock()
+        }
+        func get(dark: Bool) -> Pal { lock.lock(); defer { lock.unlock() }; return dark ? d : l }
+    }
+    static let picks = Picks()
+    /// A theme shown without being picked (the theme picker's live preview). Wins over the prefs while set.
+    static var preview: Pal?
+
     static func pal(_ a: NSAppearance?) -> Pal {
-        a?.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? oneDark : oneLight
+        preview ?? picks.get(dark: a?.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua)
     }
     static var current: Pal { pal(NSApp?.effectiveAppearance) }
 
@@ -83,9 +103,11 @@ enum Style {
     }
 
     // UI text must reach 4.5:1 on the surfaces it sits on. Returns failures (empty = ok).
-    static func contrastFailures() -> [String] {
+    // A theme whose published body color is below 4.5:1 (Themes.bodyExempt) is not held to fg/bg.
+    static func contrastFailures(_ pals: [Pal] = Themes.all) -> [String] {
         var out: [String] = []
-        for (n, p) in [("dark", oneDark), ("light", oneLight)] {
+        for p in pals {
+            let n = p.name
             let pairs: [(String, NSColor, NSColor)] = [
                 ("text/bg", p.text, p.bg), ("text/panel", p.text, p.panel), ("text/bar", p.text, p.bar), ("text/selectedRow", p.text, p.selectedRow),
                 ("fg/bg", p.fg, p.bg), ("muted/bg", p.muted, p.bg), ("muted/panel", p.muted, p.panel), ("muted/bar", p.muted, p.bar),
@@ -93,7 +115,7 @@ enum Style {
             ]
             // status icons are not text: 3:1 is enough
             let icons: [(String, NSColor, NSColor)] = [("error/bar", p.error, p.bar), ("warn/bar", p.warn, p.bar)]
-            for (k, a, b) in pairs where contrast(a, b) < 4.5 { out.append("\(n) \(k) \(String(format: "%.2f", contrast(a, b)))") }
+            for (k, a, b) in pairs where contrast(a, b) < 4.5 && !(k == "fg/bg" && Themes.bodyExempt.contains(n)) { out.append("\(n) \(k) \(String(format: "%.2f", contrast(a, b)))") }
             for (k, a, b) in icons where contrast(a, b) < 3 { out.append("\(n) \(k) \(String(format: "%.2f", contrast(a, b)))") }
         }
         return out
