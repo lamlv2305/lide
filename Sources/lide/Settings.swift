@@ -14,7 +14,7 @@ let knownServers = [
     ServerInfo(cmd: "yaml-language-server", langs: "YAML", install: "npm install -g yaml-language-server"),
 ]
 
-/// Settings window: sections in a sidebar, each a list of rows (title, note, control), like Zed.
+/// Settings window: sections in a sidebar, each page a set of cards with rows (title, note, control).
 final class SettingsWindow: NSObject, NSTableViewDataSource, NSTableViewDelegate {
     enum Section: Int, CaseIterable {
         case editor, appearance, servers

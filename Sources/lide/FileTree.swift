@@ -161,11 +161,17 @@ final class FileTree: NSObject, NSOutlineViewDataSource, NSOutlineViewDelegate, 
             if n.url.standardizedFileURL.path == p { return n }
             return n.children.lazy.compactMap(find).first
         }
-        guard let r = root, let n = find(r) else { return }
-        n.loaded = false
-        load(n) { [weak self] in
-            guard let self else { return }
-            if n === self.root { self.outline.reloadData() } else { self.outline.reloadItem(n, reloadChildren: true) }
+        guard let r = root, let n = find(r), n.loaded, !n.loading else { return }
+        n.loading = true
+        DispatchQueue.global(qos: .userInitiated).async {
+            let fresh = Node.load(n.url)
+            DispatchQueue.main.async { [weak self] in
+                // keep the Node of every entry that is still there: its children and expanded state survive
+                let old = Dictionary(n.children.map { ($0.url.standardizedFileURL.path, $0) }, uniquingKeysWith: { a, _ in a })
+                n.children = fresh.map { f in old[f.url.standardizedFileURL.path].flatMap { $0.isDir == f.isDir ? $0 : nil } ?? f }
+                n.loading = false
+                self?.outline.reloadItem(n === self?.root ? nil : n, reloadChildren: true)
+            }
         }
     }
 

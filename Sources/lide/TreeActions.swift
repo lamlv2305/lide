@@ -17,7 +17,7 @@ extension AppDelegate {
             ActionItem("Open in Terminal") { openInTerminal(dir) },
         ]
         if isDir { items.append(ActionItem("Find in Folder…") { [weak self] in self?.findInFolder(url) }) }
-        if url.standardizedFileURL != search.root?.standardizedFileURL { // the project folder itself is not renamed or trashed from here
+        if url.standardizedFileURL.path != search.root?.standardizedFileURL.path { // the project folder itself is not renamed or trashed from here
             items += [.separator(),
                       ActionItem("Rename…") { [weak self] in self?.renameItem(url) },
                       ActionItem("Move to Trash") { [weak self] in self?.trashItem(url) }]
@@ -28,9 +28,10 @@ extension AppDelegate {
     func findInFolder(_ url: URL) { search.show(.text, over: window, scope: url) }
 
     /// "" or a name with "/" or "." / ".." or one that is taken: why it can't be used, else nil.
-    private func badName(_ name: String, in dir: URL) -> String? {
+    private func badName(_ name: String, in dir: URL, renaming old: String? = nil) -> String? {
         if name.isEmpty || name == "." || name == ".." || name.contains("/") || name.contains(":") { return "\"\(name)\" is not a valid name." }
-        if FileManager.default.fileExists(atPath: dir.appendingPathComponent(name).path) { return "\"\(name)\" already exists in \(dir.lastPathComponent)." }
+        let caseOnly = old.map { $0.lowercased() == name.lowercased() } ?? false // a.go -> A.go: the same file on a case-insensitive disk
+        if !caseOnly && FileManager.default.fileExists(atPath: dir.appendingPathComponent(name).path) { return "\"\(name)\" already exists in \(dir.lastPathComponent)." }
         return nil
     }
 
@@ -44,7 +45,9 @@ extension AppDelegate {
         a.addButton(withTitle: "OK")
         a.addButton(withTitle: "Cancel")
         a.window.initialFirstResponder = f
-        f.currentEditor()?.selectedRange = NSRange(location: 0, length: ((value as NSString).deletingPathExtension as NSString).length)
+        DispatchQueue.main.async { // the field has an editor once the alert is up: select the name without its extension
+            f.currentEditor()?.selectedRange = NSRange(location: 0, length: ((value as NSString).deletingPathExtension as NSString).length)
+        }
         return a.runModal() == .alertFirstButtonReturn ? f.stringValue.trimmingCharacters(in: .whitespaces) : nil
     }
 
@@ -57,6 +60,7 @@ extension AppDelegate {
             else { try Data().write(to: u, options: .withoutOverwriting) }
         } catch { alert("Can't create \(name): \(error.localizedDescription)"); return }
         tree.reload(dir)
+        git.refresh()
         if !folder { editor.open(u) }
     }
 
@@ -71,9 +75,9 @@ extension AppDelegate {
         if let d = open.first(where: \.dirty) { alert("Save or close \(d.url.lastPathComponent) before renaming."); return }
         guard let name = ask("Rename \(url.lastPathComponent)", url.lastPathComponent), name != url.lastPathComponent else { return }
         let dir = url.deletingLastPathComponent()
-        if let why = badName(name, in: dir) { alert(why); return }
+        if let why = badName(name, in: dir, renaming: url.lastPathComponent) { alert(why); return }
         let to = dir.appendingPathComponent(name)
-        do { try FileManager.default.moveItem(at: url, to: to) } catch { alert("Can't rename \(url.lastPathComponent): \(error.localizedDescription)"); return }
+        guard rename(url.path, to.path) == 0 else { alert("Can't rename \(url.lastPathComponent): \(String(cString: strerror(errno)))"); return } // rename(2) also handles a case-only change
         let wasCurrent = editor.current
         let base = url.standardizedFileURL.path
         for d in open { // reopen each at its new path
@@ -83,6 +87,7 @@ extension AppDelegate {
             editor.open(moved, show: show)
         }
         tree.reload(dir)
+        git.refresh()
     }
 
     func trashItem(_ url: URL) {
@@ -93,6 +98,7 @@ extension AppDelegate {
         } catch { alert("Can't move \(url.lastPathComponent) to the Trash: \(error.localizedDescription)"); return }
         open.forEach { editor.close($0) }
         tree.reload(url.deletingLastPathComponent())
+        git.refresh()
     }
 }
 
@@ -141,7 +147,38 @@ func treeActionsSelfTest() {
     answers = ["c.go"]; d.renameItem(a)
     precondition(!fm.fileExists(atPath: a.path) && fm.fileExists(atPath: src.appendingPathComponent("c.go").path), "renamed on disk")
     precondition(d.editor.docs.map(\.url.lastPathComponent).sorted() == ["b.go", "c.go"] && d.editor.current?.url.lastPathComponent == "c.go", "tab follows: \(d.editor.docs.map(\.url.lastPathComponent))")
+    answers = ["C.go"]; d.renameItem(src.appendingPathComponent("c.go"))
+    precondition((try? fm.contentsOfDirectory(atPath: src.path))?.contains("C.go") == true && d.editor.current?.url.lastPathComponent == "C.go", "case-only rename")
+    func spin(_ secs: Double, until ok: () -> Bool) {
+        let end = Date(timeIntervalSinceNow: secs)
+        while !ok() && Date() < end { RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.02)) }
+    }
+    // the tree: a new file at the top shows, an expanded folder stays expanded
+    let tree = d.tree
+    spin(3) { tree.root?.loaded == true }
+    guard let srcNode = tree.root?.children.first(where: { $0.url.lastPathComponent == "src" }) else { preconditionFailure("src listed") }
+    tree.outline.expandItem(srcNode)
+    spin(3) { tree.outline.isItemExpanded(srcNode) }
+    precondition(tree.outline.isItemExpanded(srcNode), "src expanded")
+    answers = ["top.txt"]; d.newItem(in: tmp, folder: false)
+    spin(3) { tree.root?.children.contains { $0.url.lastPathComponent == "top.txt" } == true }
+    precondition(tree.root?.children.contains { $0.url.lastPathComponent == "top.txt" } == true, "new file listed")
+    precondition(tree.outline.isItemExpanded(srcNode) && tree.root?.children.contains { $0 === srcNode } == true, "src still expanded after a reload")
+
+    // Find in Folder: only hits inside the folder, paths still relative to the root
+    if Ripgrep.exe != nil {
+        try? "needle\n".write(to: tmp.appendingPathComponent("top.txt"), atomically: true, encoding: .utf8)
+        try? "needle\n".write(to: src.appendingPathComponent("b.go"), atomically: true, encoding: .utf8)
+        d.findInFolder(src)
+        d.search.field.stringValue = "needle"
+        d.search.queryChanged()
+        spin(5) { !d.search.hits.isEmpty && !d.search.status.stringValue.hasPrefix("searching") }
+        precondition(d.search.hits.map(\.path) == ["src/b.go"], "scoped hits: \(d.search.hits.map(\.path))")
+        d.search.close()
+    }
+
     // a folder with an unsaved file is not renamed or trashed
+    d.editor.open(src.appendingPathComponent("C.go"))
     d.editor.current?.textView.insertText("y", replacementRange: NSRange(location: 0, length: 0))
     precondition(d.editor.current?.dirty == true, "dirty")
     alerts = []; answers = ["lib"]; d.renameItem(src)
@@ -151,7 +188,7 @@ func treeActionsSelfTest() {
     d.editor.current?.dirty = false
     // trash: through the sink, tabs inside closed
     d.trashItem(src)
-    precondition(trashed == [src] && d.editor.docs.isEmpty, "trashed, tabs closed: \(trashed)")
+    precondition(trashed == [src] && d.editor.docs.map(\.url.lastPathComponent) == ["top.txt"], "trashed, tabs inside closed: \(d.editor.docs.map(\.url.lastPathComponent))")
 
     // Find in Folder scopes the search; plain Find in Files does not
     d.findInFolder(src)

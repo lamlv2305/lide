@@ -79,7 +79,7 @@ final class RootView: StyledView {
     }
 }
 
-/// Zed-like row: rounded selected row and a hover tint. Used by the project panel and the search list.
+/// Row with a hover tint and a selected fill: rounded (search list, Settings sidebar) or flat (project tree).
 final class StyledRowView: NSTableRowView {
     var hover = false { didSet { if hover != oldValue { needsDisplay = true } } }
     var flat = false // VS Code explorer: full-width rows, no rounding
