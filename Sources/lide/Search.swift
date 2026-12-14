@@ -41,6 +41,7 @@ struct Folders: Equatable {
         }
     }
     var key: String { urls.map(\.path).joined(separator: "\n") }
+    // ponytail: a folder opened inside another open folder lists its files twice in search and go to file; dedupe if people nest folders
     var paths: [String] { urls.map(\.path) }
 
     /// The path shown for a file: relative to its folder (the deepest one), with that folder's name first when there are several.

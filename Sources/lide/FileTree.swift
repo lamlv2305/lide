@@ -137,9 +137,9 @@ final class FileTree: NSObject, NSOutlineViewDataSource, NSOutlineViewDelegate, 
 
     func outlineView(_ o: NSOutlineView, viewFor col: NSTableColumn?, item: Any) -> NSView? {
         let n = item as! Node
-        let id = NSUserInterfaceItemIdentifier("cell")
-        let cell = o.makeView(withIdentifier: id, owner: nil) as? TreeCell ?? makeCell(id)
         let top = isRoot(n) // a folder row: bold caps name, no icon, like VS Code's section header
+        let id = NSUserInterfaceItemIdentifier(top ? "folder" : "cell")
+        let cell = o.makeView(withIdentifier: id, owner: nil) as? TreeCell ?? makeCell(id, icon: !top)
         cell.textField?.stringValue = top ? n.url.lastPathComponent.uppercased() : n.url.lastPathComponent
         cell.textField?.font = top ? .systemFont(ofSize: 11, weight: .bold) : .systemFont(ofSize: 13)
         cell.imageView?.image = top ? nil : Icons.icon(for: n.url, isDir: n.isDir, expanded: n.isDir && o.isItemExpanded(n))
@@ -152,7 +152,7 @@ final class FileTree: NSObject, NSOutlineViewDataSource, NSOutlineViewDelegate, 
         return cell
     }
 
-    private func makeCell(_ id: NSUserInterfaceItemIdentifier) -> TreeCell {
+    private func makeCell(_ id: NSUserInterfaceItemIdentifier, icon: Bool) -> TreeCell {
         let cell = TreeCell()
         cell.identifier = id
         let iv = NSImageView()
@@ -168,9 +168,9 @@ final class FileTree: NSObject, NSOutlineViewDataSource, NSOutlineViewDelegate, 
         NSLayoutConstraint.activate([
             iv.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 2),
             iv.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
-            iv.widthAnchor.constraint(equalToConstant: 16),
+            iv.widthAnchor.constraint(equalToConstant: icon ? 16 : 0), // folder rows: the name starts right after the chevron
             iv.heightAnchor.constraint(equalToConstant: 16),
-            tf.leadingAnchor.constraint(equalTo: iv.trailingAnchor, constant: 4),
+            tf.leadingAnchor.constraint(equalTo: iv.trailingAnchor, constant: icon ? 4 : 0),
             tf.trailingAnchor.constraint(lessThanOrEqualTo: badge.leadingAnchor, constant: -4),
             tf.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
             badge.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -6),

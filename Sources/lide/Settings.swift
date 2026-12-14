@@ -698,4 +698,24 @@ func multiRootSelfTest() {
     try? fm.createDirectory(at: c, withIntermediateDirectories: true)
     hub.roots = [c, b] // the first folder is not trusted: b's files check b's own trust, not the first folder's
     precondition(hub.allowed(b.appendingPathComponent("x.go")) && !hub.allowed(c.appendingPathComponent("x.go")), "trust is per folder, whichever is first")
+
+    // one server per folder: files of a folder share it, another folder gets its own
+    let fake = tmp.appendingPathComponent("fake-gopls") // outside both folders; stays up, never answers
+    fm.createFile(atPath: fake.path, contents: Data("#!/bin/sh\nexec sleep 30\n".utf8), attributes: [.posixPermissions: 0o755])
+    let savedBench = Bench.active, savedPick = ServerPaths.get("gopls")
+    Bench.active = false
+    ServerPaths.set("gopls", fake.path)
+    defer { hub.shutdown(); Bench.active = savedBench; ServerPaths.set("gopls", savedPick) }
+    func spin(_ s: Double, until ok: () -> Bool) { let end = Date(timeIntervalSinceNow: s); while !ok() && Date() < end { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.02)) } }
+    var resolved = false
+    hub.resolvePath { resolved = true }
+    spin(20) { resolved }
+    hub.reset(roots: [a, b])
+    let files = [a.appendingPathComponent("x.go"), b.appendingPathComponent("y.go"), a.appendingPathComponent("z.go")]
+    for f in files { try? "package p\n".write(to: f, atomically: true, encoding: .utf8) }
+    let area = EditorArea()
+    let docs = files.compactMap { area.open($0) }
+    spin(5) { docs.count == 3 && docs.allSatisfy { $0.lsp != nil } }
+    precondition(docs.count == 3 && docs.allSatisfy { $0.lsp != nil }, "every file got a server")
+    precondition(docs[0].lsp === docs[2].lsp && docs[0].lsp !== docs[1].lsp, "one server per folder: a's files share one, b has its own")
 }

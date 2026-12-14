@@ -400,23 +400,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         if NSApp.isRunning { window.makeKeyAndOrderFront(nil) }
     }
 
-    func openRoot(_ url: URL, withFolders: Bool = true) {
+    /// Open a folder as the first one. folders: the others; nil takes the ones saved with this folder's session.
+    func openRoot(_ url: URL, folders: [URL]? = nil) {
         if search.root?.path != url.path { saveSession() } // the folder being left, with its workspace, before the tree changes
+        var all = [url]
+        for f in folders ?? (session(for: url)?.folders ?? []).filter { FileManager.default.fileExists(atPath: $0) }.map({ URL(fileURLWithPath: $0) })
+            where !all.contains(where: { $0.standardizedFileURL.path == f.standardizedFileURL.path }) { all.append(f) }
         hideHome()
-        tree.setRoot(url)
+        tree.setRoots(all)
         window.title = url.lastPathComponent
         rootView.titleBar.project = tildePath(url.path)
         editor.crumbs.root = url
         if !headless { UserDefaults.standard.set(url.path, forKey: "lastRoot") } // --render and tests keep the user's
         noteRecent(url)
-        git.root = url
-        search.root = url
+        git.roots = all
+        search.folders = Folders(all)
         if NSApp.isRunning { git.refresh() } // at launch this waits until the window is up
-        LSPHub.shared.reset(root: url)
-        editor.docs.forEach { LSPHub.shared.attach($0) }
-        let folders = withFolders ? session(for: url)?.folders ?? [] : [] // read first: opening tabs saves the session
-        if editor.docs.isEmpty { restoreSession(url) }
-        for p in folders where FileManager.default.fileExists(atPath: p) { addFolder(URL(fileURLWithPath: p)) } // its workspace
+        LSPHub.shared.reset(roots: all) // once, for every folder
+        reattachAll()
+        if editor.docs.isEmpty { restoreSession(url) } // its tabs attach as they load
     }
 
     /// The open folders, the first one first (search, git and the session belong to it for now).
@@ -437,8 +439,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         let rest = workspace.filter { $0.standardizedFileURL.path != p }
         guard !rest.isEmpty, rest.count < workspace.count else { return }
         if workspace.first?.standardizedFileURL.path == p {
-            openRoot(rest[0], withFolders: false) // the folders are these, not the ones saved with rest[0]
-            rest.dropFirst().forEach(addFolder)
+            openRoot(rest[0], folders: Array(rest.dropFirst())) // these folders, not the ones saved with rest[0]
         } else {
             tree.removeRoot(url)
             foldersChanged()
@@ -459,9 +460,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         git.roots = workspace
         git.refresh()
         LSPHub.shared.reset(roots: workspace)
-        for d in editor.docs { d.lsp = nil; LSPHub.shared.attach(d) }
+        reattachAll()
         saveSession()
         editor.emitStatus()
+    }
+
+    /// After the servers were reset: every open, loaded, editable tab goes to its folder's server (others attach when they load).
+    private func reattachAll() {
+        for d in editor.docs {
+            d.lsp = nil
+            if d.loaded && !d.large && d.readOnlyReason == nil && !Bench.active { LSPHub.shared.attach(d) }
+        }
     }
 
     @objc func addFolderToWorkspace(_ sender: Any?) {

@@ -67,6 +67,7 @@ final class LSPHub {
     func status(for d: Doc) -> LSPDocStatus? {
         guard let cmd = clients.first(where: { d.lsp != nil && $0.value === d.lsp }).map({ Self.cmd(ofKey: $0.key) }) ?? d.server?.cmd else { return nil } // running one first: the pick can change
         guard allowed(d.url) else { return .restricted }
+        if let c = d.lsp, clients.values.contains(where: { $0 === c }) { return .server(c.status) } // this folder's own server
         return statuses[cmd].map { .server($0) }
     }
 
@@ -147,6 +148,7 @@ final class LSPHub {
     /// New set of open folders: every server stops (a running one's PATH may hold a folder just added); the caller attaches docs again.
     func reset(roots: [URL]) {
         shutdown()
+        waiting = [] // attaches queued for the old folders: the caller attaches again
         self.roots = roots
         if let path { Ripgrep.dirs = sanitizePath(path, roots: roots) }
     }

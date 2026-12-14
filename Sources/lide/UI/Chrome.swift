@@ -137,6 +137,17 @@ final class HoverOutline: NSOutlineView {
     }
     override func mouseMoved(with e: NSEvent) { setHover(row(at: convert(e.locationInWindow, from: nil))) }
     override func mouseExited(with e: NSEvent) { setHover(-1) }
+    /// The file tree: folder rows are level 0 and their files start at that same indent, so one folder looks as it did before.
+    override func frameOfCell(atColumn column: Int, row: Int) -> NSRect {
+        var r = super.frameOfCell(atColumn: column, row: row)
+        if level(forRow: row) > 0 { r.origin.x -= indentationPerLevel; r.size.width += indentationPerLevel }
+        return r
+    }
+    override func frameOfOutlineCell(atRow row: Int) -> NSRect {
+        var r = super.frameOfOutlineCell(atRow: row)
+        if level(forRow: row) > 0 { r.origin.x -= indentationPerLevel }
+        return r
+    }
     private func setHover(_ r: Int) {
         guard r != hoverRow else { return }
         (rowView(atRow: hoverRow, makeIfNecessary: false) as? StyledRowView)?.hover = false
