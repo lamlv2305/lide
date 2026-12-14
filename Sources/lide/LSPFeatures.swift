@@ -177,8 +177,8 @@ extension EditorArea {
 
 extension AppDelegate {
     private func relPath(_ u: URL) -> String {
-        guard let root = search.root?.path, u.path.hasPrefix(root + "/") else { return tildePath(u.path) }
-        return String(u.path.dropFirst(root.count + 1))
+        let r = search.folders.rel(u.path)
+        return r == u.path ? tildePath(u.path) : r
     }
 
     @objc func goToSymbol(_ sender: Any?) {

@@ -274,6 +274,7 @@ func sessionSelfTest() {
     w1.addFolder(other) // twice: once
     precondition(paths(w1) == [p0, p1] && LSPHub.shared.roots.map(\.standardizedFileURL.path) == [p0, p1], "two folders, servers know both: \(paths(w1))")
     precondition(w1.tree.outline.numberOfRows >= 2 && w1.tree.isRoot(w1.tree.outline.item(atRow: 0)), "each folder is a top row")
+    precondition(w1.search.folders.urls.map(\.standardizedFileURL.path) == [p0, p1], "search and go to file see both folders")
     w1.saveSession()
     let w2 = app()
     w2.open([proj])

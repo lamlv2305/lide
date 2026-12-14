@@ -63,7 +63,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     var window: NSWindow!
     let tree = FileTree()
     let editor = EditorArea()
-    let git = GitStatus()
+    let git = GitWorkspace()
     let search = SearchPanel()
     let settings = SettingsWindow()
     let rootView = RootView()
@@ -131,6 +131,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             guard let self else { return }
             self.saveSession()
             self.rootView.titleBar.file = self.editor.current?.url.lastPathComponent ?? ""
+            self.followActiveFolder()
             if self.editor.current != nil { self.hideHome() } // a document opened without a folder (servers.json)
         }
         tree.git = git
@@ -185,7 +186,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         setupEditorCommands()
         git.onChange = { [weak self] in
             self?.tree.refresh(); self?.editor.updateTabs(); self?.editor.reloadBases()
-            self?.rootView.status.branch = self?.git.branch ?? ""
+            self?.rootView.status.branch = self?.git.branch(for: self?.editor.current?.url) ?? ""
             self?.rootView.activity.gitCount = self?.git.changed.count ?? 0
         }
     }
@@ -444,7 +445,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
     }
 
+    /// Breadcrumbs, the title box and the branch follow the folder of the active file.
+    func followActiveFolder() {
+        let url = editor.current?.url
+        let folder = url.flatMap { LSPHub.shared.folder(for: $0) } ?? search.root
+        editor.crumbs.root = folder
+        if let folder { rootView.titleBar.project = tildePath(folder.path) }
+        rootView.status.branch = git.branch(for: url)
+    }
+
     private func foldersChanged() {
+        search.folders = Folders(workspace)
+        git.roots = workspace
+        git.refresh()
         LSPHub.shared.reset(roots: workspace)
         for d in editor.docs { d.lsp = nil; LSPHub.shared.attach(d) }
         saveSession()
@@ -515,10 +528,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     /// Cmd-P: files of the open folder, ranked off main by FileIndex as you type.
     func showFilePalette(query: String = "") {
-        guard let root = search.root else { return }
+        let f = search.folders
+        guard !f.urls.isEmpty else { return }
         var paths: [String] = []
         func apply(_ q: String) {
-            FileIndex.shared.search(root, q) { [weak self] top, _ in
+            FileIndex.shared.search(f, q) { [weak self] top, _ in
                 guard let self, self.palettes.isOpen else { return }
                 paths = top
                 self.palettes.panel.items = FileIndex.rows(top, query: q)
@@ -526,17 +540,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
         palettes.show(in: rootView, placeholder: "Go to file…", items: [], filter: { _, items in items }, onQuery: apply) { [weak self] i in
             guard let self, i < paths.count else { return }
-            self.editor.open(root.appendingPathComponent(paths[i]))
+            if let u = f.url(paths[i]) { self.editor.open(u) }
         }
         if !query.isEmpty { palettes.panel.reset(query: query) }
         apply(query)
-        FileIndex.shared.refresh(root) { [weak self] in if self?.palettes.isOpen == true { apply(self?.palettes.panel.query ?? "") } }
+        FileIndex.shared.refresh(f) { [weak self] in if self?.palettes.isOpen == true { apply(self?.palettes.panel.query ?? "") } }
     }
 
     /// Status bar click and "Workspace: Trust Folder". Asks first: language servers run project code.
     /// ponytail: switch to editor.trustWorkspace() when it lands (same alert + LSPHub.trust).
     func trustWorkspace() {
-        guard let root = search.root else { return }
+        guard let root = editor.current.flatMap({ LSPHub.shared.folder(for: $0.url) }) ?? search.root else { return } // the active file's folder: each is trusted on its own
         let a = NSAlert()
         a.messageText = "Trust the authors of \"\(root.lastPathComponent)\"?"
         a.informativeText = "Language servers (gopls, rust-analyzer, typescript-language-server) run code from this folder: build scripts, plugins and node_modules. Trust it only if you trust where it came from. Highlighting works without trust."

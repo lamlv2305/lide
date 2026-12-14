@@ -57,6 +57,10 @@ lide uses the servers already on your `PATH`; it does not download anything. Ins
 
 Besides `PATH`, lide looks in Homebrew's folders, `~/.cargo/bin`, `~/go/bin`, `~/.local/bin` and a few other usual places. A server installed somewhere else can be picked in Settings > Language Servers > Choose… (it must be outside the project folder). Each server row also has the install command and a link to its official guide.
 
+### Several folders
+
+File > Add Folder to Workspace… (or right-click in the tree) adds another folder to the window. Each folder is a top row in the tree; search, go to file and git cover all of them. Each folder must be trusted on its own before its language servers start. The folder list is saved with the first folder and comes back when you open it.
+
 To add servers for other file types, or to replace a built-in one, list them in `~/.config/lide/servers.json` (Settings > Language Servers > Edit servers.json). lide reloads the file when you save it.
 
 ```json

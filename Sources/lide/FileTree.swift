@@ -32,7 +32,7 @@ final class FileTree: NSObject, NSOutlineViewDataSource, NSOutlineViewDelegate, 
     /// The open folders: each is a top row (a click folds it).
     private(set) var roots: [Node] = []
     var root: Node? { roots.first }
-    var git: GitStatus?
+    var git: GitWorkspace?
     var onOpen: (URL) -> Void = { _ in }
     var menuItems: (URL, Bool) -> [NSMenuItem] = { _, _ in [] } // right-click: the clicked row, or the project folder
 

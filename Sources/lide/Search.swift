@@ -26,6 +26,41 @@ func sanitizePath(_ dirs: [String], roots: [URL]) -> [String] {
     }
 }
 
+/// The open folders as search and go-to-file see them. One folder: paths relative to it (as before).
+/// Several: each path starts with its folder's name, made unique ("app", "app (2)").
+struct Folders: Equatable {
+    let urls: [URL]
+    let labels: [String]
+    init(_ urls: [URL]) {
+        self.urls = urls
+        var seen: [String: Int] = [:]
+        labels = urls.map { u in
+            let n = u.lastPathComponent
+            seen[n, default: 0] += 1
+            return seen[n]! == 1 ? n : "\(n) (\(seen[n]!))"
+        }
+    }
+    var key: String { urls.map(\.path).joined(separator: "\n") }
+    var paths: [String] { urls.map(\.path) }
+
+    /// The path shown for a file: relative to its folder (the deepest one), with that folder's name first when there are several.
+    func rel(_ abs: String) -> String {
+        let inside = urls.indices.filter { abs.hasPrefix(urls[$0].path + "/") }
+        guard let i = inside.max(by: { urls[$0].path.count < urls[$1].path.count }) else { return abs }
+        let r = String(abs.dropFirst(urls[i].path.count + 1))
+        return urls.count == 1 ? r : labels[i] + "/" + r
+    }
+
+    /// Back from a shown path to the file.
+    func url(_ rel: String) -> URL? {
+        if rel.hasPrefix("/") { return URL(fileURLWithPath: rel) }
+        guard let first = urls.first else { return nil }
+        if urls.count == 1 { return first.appendingPathComponent(rel) }
+        for (i, l) in labels.enumerated() where rel.hasPrefix(l + "/") { return urls[i].appendingPathComponent(String(rel.dropFirst(l.count + 1))) }
+        return nil
+    }
+}
+
 /// Search is ripgrep (rg on PATH): it is fast and already skips .gitignore'd files.
 enum Ripgrep {
     static var dirs: [String] = sanitizePath((ProcessInfo.processInfo.environment["PATH"] ?? "").split(separator: ":").map(String.init)
@@ -33,13 +68,17 @@ enum Ripgrep {
     static var exe: String? { dirs.lazy.map { $0 + "/rg" }.first(where: FileManager.default.isExecutableFile) }
 
     /// The query is passed with -e so one starting with "-" is never read as a flag.
-    static func textArgs(_ query: String, root: String) -> [String] {
-        ["--json", "--no-config", "--no-require-git", "--fixed-strings", "--smart-case", "--max-filesize", "4M", "-e", query, "--", root]
+    static func textArgs(_ query: String, root: String) -> [String] { textArgs(query, roots: [root]) }
+    static func textArgs(_ query: String, roots: [String]) -> [String] {
+        ["--json", "--no-config", "--no-require-git", "--fixed-strings", "--smart-case", "--max-filesize", "4M", "-e", query, "--"] + roots
     }
-    static func fileArgs(root: String) -> [String] { ["--files", "--no-config", "--no-require-git", "--hidden", "-g", "!.git/", "--", root] }
+    static func fileArgs(roots: [String]) -> [String] { ["--files", "--no-config", "--no-require-git", "--hidden", "-g", "!.git/", "--"] + roots }
 
     /// One line of "rg --json" output; nil for anything but a text match.
     static func parse(_ line: Data, root: String) -> Hit? {
+        parse(line) { $0.hasPrefix(root + "/") ? String($0.dropFirst(root.count + 1)) : $0 }
+    }
+    static func parse(_ line: Data, rel: (String) -> String) -> Hit? {
         guard let o = try? JSONSerialization.jsonObject(with: line) as? [String: Any], o["type"] as? String == "match",
               let d = o["data"] as? [String: Any],
               let path = (d["path"] as? [String: Any])?["text"] as? String, // binary names come as "bytes": skip
@@ -49,8 +88,7 @@ enum Ripgrep {
               let start = m["start"] as? Int, let end = m["end"] as? Int
         else { return nil }
         let col = utf16(text, bytes: start)
-        let rel = path.hasPrefix(root + "/") ? String(path.dropFirst(root.count + 1)) : path
-        return Hit(path: rel, line: n, col: col, len: utf16(text, bytes: end) - col, text: text)
+        return Hit(path: rel(path), line: n, col: col, len: utf16(text, bytes: end) - col, text: text)
     }
 
     /// rg gives byte offsets; NSString wants UTF-16 offsets.
@@ -163,7 +201,8 @@ final class SearchWindow: NSPanel {
 /// Cmd+Shift+O (files by name) and Cmd+Shift+F (text in all files), one panel for both.
 final class SearchPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSTextFieldDelegate, NSWindowDelegate {
     enum Mode { case files, text }
-    var root: URL?
+    var folders = Folders([]) // the open folders; hits and file paths are shown relative to them
+    var root: URL? { get { folders.urls.first } set { folders = Folders(newValue.map { [$0] } ?? []) } }
     private(set) var scope: URL? // Find in Folder: text search in this folder only (inside root)
     var onPick: (URL, Hit?) -> Void = { _, _ in }
     var onReplace: (_ query: String, _ files: [URL], _ truncated: Bool) -> Void = { _, _, _ in } // Opt-Enter in text mode
@@ -177,7 +216,7 @@ final class SearchPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate, N
     let status = NSTextField(labelWithString: "")
     private let table = NSTableView()
     private let rg = RgRun()
-    private var filesRoot: URL?
+    private var filesRoot: Folders?
     private var lastText = ""
     private var pending: DispatchWorkItem?
     private static let maxHits = 2000
@@ -229,7 +268,7 @@ final class SearchPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate, N
     }()
 
     func show(_ m: Mode, over parent: NSWindow, scope: URL? = nil) {
-        guard let root else { return }
+        guard !folders.urls.isEmpty else { return }
         mode = m
         self.scope = m == .text ? scope : nil
         let p = panel
@@ -243,7 +282,7 @@ final class SearchPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate, N
         hits = []
         rows = []
         shown = []
-        if m == .files { loadFiles(root) } // cached list shows at once; a refresh runs off main
+        if m == .files { loadFiles(folders) } // cached list shows at once; a refresh runs off main
         queryChanged()
     }
 
@@ -257,13 +296,13 @@ final class SearchPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate, N
 
     func windowDidResignKey(_ n: Notification) { close() }
 
-    private func loadFiles(_ root: URL) {
-        files = FileIndex.shared.paths(root)
-        filesRoot = root
+    private func loadFiles(_ f: Folders) {
+        files = FileIndex.shared.paths(f)
+        filesRoot = f
         if files.isEmpty { status.stringValue = "listing files…" }
-        FileIndex.shared.refresh(root) { [weak self] in
-            guard let self, self.filesRoot == root else { return }
-            self.files = FileIndex.shared.paths(root)
+        FileIndex.shared.refresh(f) { [weak self] in
+            guard let self, self.filesRoot == f else { return }
+            self.files = FileIndex.shared.paths(f)
             if self.mode == .files { self.queryChanged() }
         }
     }
@@ -274,8 +313,8 @@ final class SearchPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate, N
         let q = field.stringValue
         switch mode {
         case .files:
-            guard let root else { return }
-            FileIndex.shared.search(root, q) { [weak self] top, total in // ranked off main, stale answers dropped
+            guard !folders.urls.isEmpty else { return }
+            FileIndex.shared.search(folders, q) { [weak self] top, total in // ranked off main, stale answers dropped
                 guard let self, self.mode == .files else { return }
                 self.shown = top
                 if total > 0 || !self.files.isEmpty { self.status.stringValue = "\(top.count) of \(self.files.count) files" }
@@ -285,20 +324,20 @@ final class SearchPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate, N
             lastText = q
             pending?.cancel()
             rg.cancel()
-            guard q.count >= 2, let root else { hits = []; rows = []; status.stringValue = "type 2 or more characters"; reload(); return }
-            let w = DispatchWorkItem { [weak self] in self?.runText(q, root) }
+            guard q.count >= 2, !folders.urls.isEmpty else { hits = []; rows = []; status.stringValue = "type 2 or more characters"; reload(); return }
+            let f = folders
+            let w = DispatchWorkItem { [weak self] in self?.runText(q, f) }
             pending = w
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.05, execute: w) // rg streams and the old run is cancelled, so a short debounce is enough
         }
     }
 
-    private func runText(_ q: String, _ root: URL) {
+    private func runText(_ q: String, _ f: Folders) {
         hits = []
         rows = []
         status.stringValue = "searching…"
         reload()
-        let rootPath = root.path
-        rg.start(Ripgrep.textArgs(q, root: scope?.path ?? rootPath), parse: { Ripgrep.parse($0, root: rootPath) }, onBatch: { [weak self] batch in
+        rg.start(Ripgrep.textArgs(q, roots: scope.map { [$0.path] } ?? f.paths), parse: { Ripgrep.parse($0, rel: f.rel) }, onBatch: { [weak self] batch in
             guard let self else { return false }
             for h in batch { self.add(h) }
             self.reload()
@@ -393,16 +432,16 @@ final class SearchPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate, N
 
     /// The files with matches, for a replace across them.
     func replaceAll() {
-        guard let root, !hits.isEmpty else { NSSound.beep(); return }
+        guard !hits.isEmpty else { NSSound.beep(); return }
         var seen = Set<String>(), files: [URL] = []
-        for h in hits where seen.insert(h.path).inserted { files.append(root.appendingPathComponent(h.path)) }
+        for h in hits where seen.insert(h.path).inserted { if let u = folders.url(h.path) { files.append(u) } }
         let q = lastText, truncated = hits.count >= SearchPanel.maxHits
         close()
         onReplace(q, files, truncated)
     }
 
     func pick(_ row: Int) {
-        guard let root, row >= 0, row < table.numberOfRows else { return }
+        guard row >= 0, row < table.numberOfRows else { return }
         var hit: Hit?
         if mode == .text {
             switch rows[row] {
@@ -410,7 +449,7 @@ final class SearchPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate, N
             case let .file(p, _): hit = hits.first { $0.path == p } // header: its first match
             }
         }
-        let url = root.appendingPathComponent(hit?.path ?? shown[row])
+        guard let url = folders.url(hit?.path ?? shown[row]) else { return }
         close()
         onPick(url, hit)
     }

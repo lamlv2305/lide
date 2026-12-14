@@ -632,6 +632,7 @@ func serversSelfTest() {
     w.close()
     serverAfterPathSelfTest(tmp)
     multiRootSelfTest()
+    gitWorkspaceSelfTest()
     print("servers selftest ok")
 }
 

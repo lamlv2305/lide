@@ -25,7 +25,50 @@ enum GitState: Character {
     }
 }
 
-/// git status for the open folder. Runs in the background, after the window is up, and again on save
+/// git status for every open folder: one GitStatus each. Answers for a file come from the folder that holds it (the deepest).
+final class GitWorkspace {
+    var onChange: () -> Void = {}
+    private(set) var parts: [GitStatus] = []
+    var roots: [URL] {
+        get { parts.compactMap(\.root) }
+        set {
+            parts = newValue.map { u in
+                let g = GitStatus()
+                g.root = u
+                g.onChange = { [weak self] in self?.onChange() }
+                return g
+            }
+        }
+    }
+    var root: URL? { get { roots.first } set { roots = newValue.map { [$0] } ?? [] } }
+
+    func refresh() { parts.forEach { $0.refresh() } }
+
+    private func part(_ url: URL) -> GitStatus? {
+        let p = url.resolvingSymlinksInPath().path
+        return parts.filter { $0.root.map { pathInside(p, root: $0.resolvingSymlinksInPath().path) } ?? false }
+            .max { ($0.root?.path.count ?? 0) < ($1.root?.path.count ?? 0) }
+    }
+    func state(_ url: URL, isDir: Bool) -> GitState? { part(url)?.state(url, isDir: isDir) }
+    func isIgnored(_ url: URL) -> Bool { part(url)?.isIgnored(url) ?? false }
+
+    /// The first folder's branch; branch(for:) gives the one of the folder holding a file.
+    var branch: String { parts.first?.branch ?? "" }
+    func branch(for url: URL?) -> String { url.flatMap(part)?.branch ?? branch }
+
+    /// Changed files of every folder, once each (two folders can sit in one repo); with several folders the repo's name comes first.
+    var changed: [(rel: String, url: URL)] {
+        var seen = Set<String>(), out: [(rel: String, url: URL)] = []
+        for g in parts {
+            for c in g.changed where seen.insert(c.url.path).inserted {
+                out.append((parts.count > 1 ? (g.repoName ?? "") + "/" + c.rel : c.rel, c.url))
+            }
+        }
+        return out
+    }
+}
+
+/// git status for one folder. Runs in the background, after the window is up, and again on save
 /// and when lide comes back to the front.
 final class GitStatus {
     var root: URL?
@@ -63,6 +106,8 @@ final class GitStatus {
             }
         }
     }
+
+    var repoName: String? { top.map { ($0 as NSString).lastPathComponent } }
 
     /// Changed files (paths in the repo), for the activity bar's list.
     var changed: [(rel: String, url: URL)] {
@@ -199,4 +244,37 @@ final class GitStatus {
         }
         return dirs
     }
+}
+
+/// Two open folders in two repos: each file gets its own repo's state, each folder its own branch.
+func gitWorkspaceSelfTest() {
+    let fm = FileManager.default
+    let tmp = fm.temporaryDirectory.appendingPathComponent("lide-gitws-\(getpid())").resolvingSymlinksInPath()
+    let a = tmp.appendingPathComponent("a"), b = tmp.appendingPathComponent("b")
+    defer { try? fm.removeItem(at: tmp) }
+    for (d, br) in [(a, "main-a"), (b, "main-b")] {
+        try? fm.createDirectory(at: d, withIntermediateDirectories: true)
+        try? "one\n".write(to: d.appendingPathComponent("f.txt"), atomically: true, encoding: .utf8)
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/bin/sh")
+        p.arguments = ["-c", "git init -q -b \(br) && git -c user.name=t -c user.email=t@t add f.txt && git -c user.name=t -c user.email=t@t commit -qm x"]
+        p.currentDirectoryURL = d
+        p.standardOutput = FileHandle.nullDevice; p.standardError = FileHandle.nullDevice
+        guard (try? p.run()) != nil else { print("git workspace: SKIPPED (no git)"); return }
+        p.waitUntilExit()
+        guard p.terminationStatus == 0 else { print("git workspace: SKIPPED (git init failed)"); return }
+        LSPHub.trustForThisRun(d) // git runs only in trusted folders; not saved
+    }
+    try? "two\n".write(to: b.appendingPathComponent("f.txt"), atomically: true, encoding: .utf8)
+    let g = GitWorkspace()
+    g.roots = [a, b]
+    var changes = 0
+    g.onChange = { changes += 1 }
+    g.refresh()
+    let end = Date(timeIntervalSinceNow: 10)
+    while changes < 2 && Date() < end { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.02)) }
+    precondition(g.state(b.appendingPathComponent("f.txt"), isDir: false) == .modified && g.state(a.appendingPathComponent("f.txt"), isDir: false) == nil,
+                 "each file gets its own repo's state")
+    precondition(g.branch(for: a.appendingPathComponent("f.txt")) == "main-a" && g.branch(for: b.appendingPathComponent("f.txt")) == "main-b", "each folder its branch")
+    precondition(g.changed.map(\.rel) == ["b/f.txt"], "changed files across folders, repo name first: \(g.changed.map(\.rel))")
 }

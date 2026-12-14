@@ -1,6 +1,6 @@
 import AppKit
 
-/// Per-root cached file list for Cmd-P. rg --files runs off main; ranking runs off main and returns the top N.
+/// Cached file list of the open folders for Cmd-P. rg --files runs off main; ranking runs off main and returns the top N.
 final class FileIndex {
     static let shared = FileIndex()
 
@@ -20,24 +20,24 @@ final class FileIndex {
     private var token = 0
     private let queue = DispatchQueue(label: "lide.fileindex", qos: .userInitiated, attributes: .concurrent)
 
-    /// Cached paths for a root (empty until the first refresh ends).
-    func paths(_ root: URL) -> [String] { entries(root).map(\.path) }
-    private func entries(_ root: URL) -> [Entry] { lock.lock(); defer { lock.unlock() }; return cache[root.path] ?? [] }
+    /// Cached paths of these folders (empty until the first refresh ends).
+    func paths(_ f: Folders) -> [String] { entries(f).map(\.path) }
+    private func entries(_ f: Folders) -> [Entry] { lock.lock(); defer { lock.unlock() }; return cache[f.key] ?? [] }
 
-    /// Re-list the root off main; done runs on main when the cache is replaced.
-    func refresh(_ root: URL, done: @escaping () -> Void) {
+    /// Re-list the folders off main; done runs on main when the cache is replaced.
+    func refresh(_ f: Folders, done: @escaping () -> Void) {
         queue.async {
-            let e = FileIndex.list(root: root.path)
-            self.lock.lock(); self.cache[root.path] = e; self.lock.unlock()
+            let e = FileIndex.list(f)
+            self.lock.lock(); self.cache[f.key] = e; self.lock.unlock()
             DispatchQueue.main.async(execute: done)
         }
     }
 
     /// Rank off main. done(top paths, number of matches) runs on main; if a newer search started, it is not called.
-    func search(_ root: URL, _ query: String, limit: Int = 200, done: @escaping ([String], Int) -> Void) {
+    func search(_ f: Folders, _ query: String, limit: Int = 200, done: @escaping ([String], Int) -> Void) {
         lock.lock(); token += 1; let t = token; lock.unlock()
         queue.async {
-            let e = self.entries(root)
+            let e = self.entries(f)
             let top = FileIndex.rank(e, query, limit: limit)
             DispatchQueue.main.async {
                 self.lock.lock(); let latest = self.token == t; self.lock.unlock()
@@ -47,22 +47,18 @@ final class FileIndex {
     }
 
     /// rg --files, blocking. Call off main. ponytail: reads the whole output before sorting; 200k files is ~15 MB.
-    static func list(root: String) -> [Entry] {
+    static func list(_ f: Folders) -> [Entry] {
         guard let exe = Ripgrep.exe else { return [] }
         let p = Process(), out = Pipe()
         p.executableURL = URL(fileURLWithPath: exe)
-        p.arguments = Ripgrep.fileArgs(root: root)
+        p.arguments = Ripgrep.fileArgs(roots: f.paths)
         p.standardOutput = out
         p.standardError = FileHandle.nullDevice
         p.standardInput = FileHandle.nullDevice
         guard (try? p.run()) != nil else { return [] }
         let data = out.fileHandleForReading.readDataToEndOfFile()
         p.waitUntilExit()
-        let prefix = root + "/"
-        var paths = data.split(separator: 10).prefix(500_000).map { line -> String in
-            let s = String(decoding: line, as: UTF8.self)
-            return s.hasPrefix(prefix) ? String(s.dropFirst(prefix.count)) : s
-        }
+        var paths = data.split(separator: 10).prefix(500_000).map { f.rel(String(decoding: $0, as: UTF8.self)) }
         paths.sort()
         return paths.map(Entry.init)
     }
@@ -151,6 +147,30 @@ func searchSelfTest() {
     for q in ["main", "fi", "sw", "d3/f", "pkg9", "x"] {
         precondition(FileIndex.rank(many.map(FileIndex.Entry.init), q, limit: 50) == Ripgrep.rank(many, q, limit: 50), "rank parity \(q)")
     }
+
+    // several open folders: shown paths start with the folder's name (unique), and map back to the file
+    let two = Folders([URL(fileURLWithPath: "/w/app"), URL(fileURLWithPath: "/x/app"), URL(fileURLWithPath: "/w/app/inner")])
+    precondition(two.labels == ["app", "app (2)", "inner"], "unique labels: \(two.labels)")
+    precondition(two.rel("/x/app/main.go") == "app (2)/main.go" && two.rel("/w/app/inner/a.go") == "inner/a.go", "deepest folder names the path")
+    precondition(two.url("app (2)/main.go")?.path == "/x/app/main.go" && two.url("app/main.go")?.path == "/w/app/main.go", "back to the file")
+    let one = Folders([URL(fileURLWithPath: "/w/app")])
+    precondition(one.rel("/w/app/src/a.go") == "src/a.go" && one.url("src/a.go")?.path == "/w/app/src/a.go", "one folder: paths as before")
+    let fm = FileManager.default
+    let tmp = fm.temporaryDirectory.appendingPathComponent("lide-folders-\(getpid())").resolvingSymlinksInPath()
+    let fa = tmp.appendingPathComponent("alpha"), fb = tmp.appendingPathComponent("beta")
+    for d in [fa, fb] { try? fm.createDirectory(at: d, withIntermediateDirectories: true) }
+    try? "x\n".write(to: fa.appendingPathComponent("a.go"), atomically: true, encoding: .utf8)
+    try? "needle\n".write(to: fb.appendingPathComponent("b.go"), atomically: true, encoding: .utf8)
+    defer { try? fm.removeItem(at: tmp) }
+    let both = Folders([fa, fb])
+    if Ripgrep.exe != nil {
+        precondition(FileIndex.list(both).map(\.path) == ["alpha/a.go", "beta/b.go"], "go to file lists every folder: \(FileIndex.list(both).map(\.path))")
+        let hitRun = RgRun()
+        var hits: [Hit] = [], done = false
+        hitRun.start(Ripgrep.textArgs("needle", roots: both.paths), parse: { Ripgrep.parse($0, rel: both.rel) }, onBatch: { hits += $0; return true }, onEnd: { _ in done = true })
+        spin(5) { done }
+        precondition(hits.map(\.path) == ["beta/b.go"] && both.url(hits[0].path)?.path == fb.appendingPathComponent("b.go").path, "find in files searches every folder: \(hits.map(\.path))")
+    } else { print("folders search: SKIPPED (no rg)") }
 
     // a partial line across two reads is joined, parse runs per line, batches arrive on main
     let rg = RgRun()
