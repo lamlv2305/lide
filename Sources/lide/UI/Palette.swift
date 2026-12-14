@@ -13,9 +13,10 @@ struct ListRow {
 // Drawn list shared by the palette and the completion popup. Only visible rows are drawn.
 final class ListView: StyledView {
     var rows: [ListRow] = [] { didSet { selected = rows.isEmpty ? -1 : 0; frame.size.height = CGFloat(rows.count) * Style.rowH; needsDisplay = true } }
-    var selected = -1 { didSet { needsDisplay = true; if selected >= 0 { scrollToVisible(NSRect(x: 0, y: CGFloat(selected) * Style.rowH, width: 1, height: Style.rowH)) } } }
+    var selected = -1 { didSet { needsDisplay = true; if selected >= 0 { scrollToVisible(NSRect(x: 0, y: CGFloat(selected) * Style.rowH, width: 1, height: Style.rowH)); onSelect?(selected) } } }
     var titleFont = Style.ui
     var onPick: (Int) -> Void = { _ in }
+    var onSelect: ((Int) -> Void)?
 
     func move(_ d: Int) { guard !rows.isEmpty else { return }; selected = min(max(selected + d, 0), rows.count - 1) }
     func pick() { if selected >= 0 { onPick(selected) } }
@@ -75,6 +76,7 @@ final class PalettePanel: StyledView, NSTextFieldDelegate {
     var filter: (String, [ListRow]) -> [ListRow] = fuzzyFilter
     var onPick: (Int) -> Void = { _ in }   // index into the filtered list
     var onCancel: () -> Void = {}
+    var onSelect: ((Int) -> Void)? { get { list.onSelect } set { list.onSelect = newValue } } // the highlighted row changed (keys, mouse, or a new filter); index into shown
     var onQuery: ((String) -> Void)?       // typed text changed; lets an owner rank off main and set items
     var placeholder = "Search…" { didSet { restyle() } }
     private(set) var shown: [ListRow] = []
@@ -102,6 +104,7 @@ final class PalettePanel: StyledView, NSTextFieldDelegate {
     required init?(coder: NSCoder) { fatalError() }
 
     func focus() { window?.makeFirstResponder(field) }
+    func select(_ i: Int) { list.selected = i }
     func reset(query: String = "", selectAll: Bool = false) {
         field.stringValue = query; refilter()
         if selectAll { field.currentEditor()?.selectAll(nil) } // typing replaces it

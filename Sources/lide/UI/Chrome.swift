@@ -105,6 +105,7 @@ final class PaletteHost {
     private let catcher = Catcher()
     private weak var root: NSView?
     private weak var previous: NSResponder?
+    private var onClose: ((Bool) -> Void)? // called once by whatever closes the palette; true = a row was picked
     var isOpen: Bool { panel.superview != nil }
 
     private final class Catcher: NSView {
@@ -119,17 +120,21 @@ final class PaletteHost {
     }
 
     /// items are shown as given unless a filter is set; onPick gets the index into the shown rows.
+    /// onSelect: the highlighted row changed (index into shown). onClose(picked): every way out, after onPick when a row was picked. preselect: index into items.
     func show(in root: NSView, placeholder: String, items: [ListRow], filter: @escaping (String, [ListRow]) -> [ListRow] = fuzzyFilter,
-              onQuery: ((String) -> Void)? = nil, onPick: @escaping (Int) -> Void) {
+              onQuery: ((String) -> Void)? = nil, onSelect: ((Int) -> Void)? = nil, onClose: ((Bool) -> Void)? = nil, preselect: Int? = nil,
+              onPick: @escaping (Int) -> Void) {
         if isOpen { hide() }
         self.root = root
         previous = root.window?.firstResponder
         panel.placeholder = placeholder
         panel.filter = filter
         panel.onQuery = onQuery
-        panel.onPick = { [weak self] i in self?.hide(); onPick(i) } // hide first: the editor is key again when the action runs
+        panel.onPick = { [weak self] i in self?.close(picked: true) { onPick(i) } } // hide first: the editor is key again when the action runs
+        panel.onSelect = nil
         panel.reset()
         panel.items = items
+        self.onClose = onClose
         catcher.frame = root.bounds
         catcher.autoresizingMask = [.width, .height]
         root.addSubview(catcher)
@@ -137,13 +142,22 @@ final class PaletteHost {
         panel.frame.origin = NSPoint(x: ((root.bounds.width - PalettePanel.width) / 2).rounded(), y: TitleBar.height + 40)
         panel.autoresizingMask = [.minXMargin, .maxXMargin]
         panel.focus()
+        panel.onSelect = onSelect
+        if let preselect { panel.select(preselect) }
     }
 
-    func hide() {
+    func hide() { close(picked: false) }
+
+    private func close(picked: Bool, then: () -> Void = {}) {
         let w = panel.window
         panel.removeFromSuperview(); catcher.removeFromSuperview()
         panel.onQuery = nil
+        panel.onSelect = nil
         if let prev = previous as? NSView, prev.window != nil { w?.makeFirstResponder(prev) } else { w?.makeFirstResponder(nil) }
+        let c = onClose
+        onClose = nil
+        then()
+        c?(picked)
     }
 }
 

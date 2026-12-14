@@ -21,6 +21,7 @@ struct StatusInfo {
 // Left: diagnostic counts. Right, like VS Code: position, indentation, encoding, line endings, language, LSP status.
 final class StatusBar: StyledView {
     var info = StatusInfo() { didSet { needsDisplay = true; window?.invalidateCursorRects(for: self) } }
+    var note = "" { didSet { needsDisplay = true } } // a short message in the middle, cleared by flash()
     var onTrust: () -> Void = {} // click on "Restricted Mode - Trust"
     enum Click { case position, indent, eol, lsp }
     var onClick: (Click) -> NSMenu? = { _ in nil } // a menu to pop up under the item, or nil when the owner handled it
@@ -55,6 +56,11 @@ final class StatusBar: StyledView {
         ].filter { !$0.text.isEmpty }
     }
 
+    func flash(_ s: String) {
+        note = s
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in if self?.note == s { self?.note = "" } }
+    }
+
     private static func width(_ it: Item) -> CGFloat {
         ceil((it.text as NSString).size(withAttributes: [.font: it.font]).width) + (it.icon == nil ? 0 : 16)
     }
@@ -83,6 +89,10 @@ final class StatusBar: StyledView {
         for (sym, n, c) in [("xmark.circle", info.errors, p.error), ("exclamationmark.triangle", info.warnings, p.warn)] {
             Style.symbol(sym, 11, c)?.draw(in: NSRect(x: x, y: mid - 7, width: 14, height: 14)); x += 18
             x += Style.text("\(n)", x: x, midY: mid, font: f, color: p.text) + Style.s12
+        }
+        if !note.isEmpty {
+            let nw = ceil((note as NSString).size(withAttributes: [.font: f]).width)
+            Style.text(note, x: ((bounds.width - nw) / 2).rounded(), midY: mid, font: f, color: p.text)
         }
         var r = bounds.width - Style.s12
         trustRect = .zero
