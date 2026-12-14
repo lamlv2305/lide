@@ -10,13 +10,15 @@ enum Themes {
         gruvboxDark, gruvboxLight, catppuccinMocha, catppuccinLatte, nord, monokai,
     ]
     /// From theme files, and why the files that failed were skipped. Set on main by setLoaded.
-    private(set) static var loaded: [Pal] = []
+    private static let lock = NSLock() // Picks.reload may run on the thread that wrote the prefs
+    nonisolated(unsafe) private static var _loaded: [Pal] = []
+    static var loaded: [Pal] { lock.withLock { _loaded } }
     private(set) static var fileErrors: [String] = []
     static var all: [Pal] { builtin + loaded }
 
     /// New theme files: a pick whose file is gone falls back to the default (named(...)).
     static func setLoaded(_ themes: [Pal], errors: [String]) {
-        loaded = themes
+        lock.withLock { _loaded = themes }
         fileErrors = errors
         Style.picks.reload()
     }

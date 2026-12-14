@@ -331,6 +331,7 @@ final class ThemeFolder {
     let dir: URL
     private let watcher = DiskWatcher()
     private var pending: DispatchWorkItem?
+    private var target = "" // dir's real path, set in watch()
 
     init(_ dir: URL, onChange: @escaping () -> Void) {
         self.dir = dir.standardizedFileURL
@@ -345,22 +346,18 @@ final class ThemeFolder {
     }
 
     func watch() {
-        var d = dir
-        for _ in 0..<2 where !FileManager.default.fileExists(atPath: d.path) { d = d.deletingLastPathComponent() }
-        watcher.watch(FileManager.default.fileExists(atPath: d.path) ? [d.path] : [])
+        let fm = FileManager.default
+        var d = dir, rest: [String] = []
+        while !fm.fileExists(atPath: d.path) && d.path != "/" { rest.insert(d.lastPathComponent, at: 0); d = d.deletingLastPathComponent() }
+        // FSEvents reports real paths: ~/.config may be a dotfiles symlink, /var is /private/var
+        let real = realpath(d.path, nil).map { p in defer { free(p) }; return String(cString: p) } ?? d.path
+        target = ([real] + rest).joined(separator: "/")
+        watcher.watch(rest.count <= 2 ? [d.path] : []) // the folder or a near parent, not all of ~
     }
 
     func stop() { pending?.cancel(); watcher.stop() }
 
-    /// FSEvents reports real paths: compare with the folder's real path (~/.config may be a dotfiles symlink).
-    private func isInside(_ path: String) -> Bool {
-        func real(_ p: String) -> String { realpath(p, nil).map { defer { free($0) }; return String(cString: $0) } ?? p }
-        var d = dir, rest: [String] = [] // the folder may not exist yet: resolve its nearest parent that does
-        while !FileManager.default.fileExists(atPath: d.path) && d.path != "/" { rest.insert(d.lastPathComponent, at: 0); d = d.deletingLastPathComponent() }
-        let target = ([real(d.path)] + rest).joined(separator: "/")
-        let p = real(path)
-        return p == target || p.hasPrefix(target + "/") || path == target || path.hasPrefix(target + "/")
-    }
+    private func isInside(_ path: String) -> Bool { path == target || path.hasPrefix(target + "/") }
 }
 
 // MARK: - Self test (temp folders only: never the user's ~/.config/lide/themes)
@@ -553,6 +550,26 @@ func themeFilesSelfTest() {
     precondition(Style.pal(dk).name == "Zed Test Dark" && hx(Style.pal(dk).bg) == "282c33", "a loaded theme is picked")
     Themes.setLoaded([], errors: [])
     precondition(Style.pal(dk).name == "One Dark" && Themes.dark == "Zed Test Dark", "file gone: default, pick kept for when it comes back")
+    UserDefaults.standard.removeObject(forKey: "themeDark")
+
+    // the app: reloading the folder lists a new file, a deleted picked file goes back to the default, a bad file is reported
+    let app = AppDelegate()
+    app.headless = true
+    app.buildWindow()
+    precondition(Themes.loaded.isEmpty, "headless: the user's theme files are not read")
+    let appDir = tmp.appendingPathComponent("app")
+    try? fm.createDirectory(at: appDir, withIntermediateDirectories: true)
+    try? zedFixture.write(to: appDir.appendingPathComponent("z.json"), atomically: true, encoding: .utf8)
+    app.reloadThemeFiles(appDir)
+    precondition(Themes.names(dark: true).contains("Zed Test Dark") && Themes.fileErrors.isEmpty, "a new file is listed")
+    Themes.dark = "Zed Test Dark"
+    app.themeChanged()
+    precondition(Style.pal(dk).name == "Zed Test Dark", "picked")
+    try? fm.removeItem(at: appDir.appendingPathComponent("z.json"))
+    try? "{ not json".write(to: appDir.appendingPathComponent("bad.json"), atomically: true, encoding: .utf8)
+    app.reloadThemeFiles(appDir)
+    precondition(Style.pal(dk).name == "One Dark" && !Themes.names(dark: true).contains("Zed Test Dark"), "deleted file: default again")
+    precondition(Themes.fileErrors.count == 1 && Themes.fileErrors[0].hasPrefix("bad.json:"), "a bad file is reported: \(Themes.fileErrors)")
     UserDefaults.standard.removeObject(forKey: "themeDark")
 
     // the watcher saw the folder appear and fill

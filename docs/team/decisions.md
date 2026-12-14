@@ -61,3 +61,9 @@
 - Rejected: overlay inside editor area (empty tree pane beside it); clickable Go to File / Find in Files (no-op without folder); show after last tab closes (human: only on start); New File (no untitled docs in lide).
 - Risks accepted: brief home flash when Finder opens a file after the window exists (leader; better than today's stuck sheet).
 - Negative rounds: 2, final verdict: PASS-with-fixes (fixes applied).
+
+## 2026-12-14 Themes phase 2 (theme files)
+- Chosen: built-ins stay fixed (Themes.builtin), Themes.all = built-ins + loaded; pure parse(text) per format (Zed via JSONSerialization .json5Allowed, hand-written Base16 line reader and TOML subset); caps: 1 MB per file, 100 files, 80-scalar names; read with O_NONBLOCK + fstat; headless runs (tests, --render) never read ~/.config/lide/themes; FSEvents on the folder or a near parent, 0.3 s debounce, reload on main; a picked theme whose file is gone falls back to the default, the pref is kept.
+- Rejected: VS Code format, deps, YAML anchors/aliases, multi-line TOML strings.
+- Risks accepted: loading runs on main (worst case ~100 x 1 MB, seconds; normal folders are tiny). Tests leave empty prefs plists in ~/Library/Preferences (all suites, pre-existing).
+- Open (human): a file theme whose name equals a built-in is skipped with an error (Zed's own one.json loads nothing, gruvbox.json loses 2). Helix `inherits` to another Helix file is ignored per spec: 48 of 218 upstream Helix themes fail ("no colors found") and some light variants (catppuccin_latte, tokyonight_day) come out as dark copies of their built-in parent.

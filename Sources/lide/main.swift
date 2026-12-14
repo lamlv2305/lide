@@ -82,8 +82,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     /// A file in the themes folder was added, changed or removed.
-    func reloadThemeFiles() {
-        let r = Themes.loadFiles(Themes.fileDir)
+    func reloadThemeFiles(_ dir: URL = Themes.fileDir) {
+        let r = Themes.loadFiles(dir)
         Themes.setLoaded(r.themes, errors: r.errors)
         themeChanged()
         settings.refresh()
