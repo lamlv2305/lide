@@ -107,13 +107,14 @@ enum ServerPaths {
     }
     /// Why this file can't be used as a server, or nil when it can: an absolute path to an executable regular file, outside the project
     /// (a file inside it could come from the repo and would run before you trust anything).
-    static func problem(_ path: String, root: URL?) -> String? {
+    static func problem(_ path: String, root: URL?) -> String? { problem(path, roots: root.map { [$0] } ?? []) }
+    static func problem(_ path: String, roots: [URL]) -> String? {
         guard path.hasPrefix("/") else { return "Use a full path." }
         let real = URL(fileURLWithPath: path).resolvingSymlinksInPath().path
         var isDir: ObjCBool = false
         guard FileManager.default.fileExists(atPath: real, isDirectory: &isDir), !isDir.boolValue,
               FileManager.default.isExecutableFile(atPath: real) else { return "\((path as NSString).lastPathComponent) is not a program you can run." }
-        if let root, pathInside(real, root: root.resolvingSymlinksInPath().path) { return "Pick a server outside the project folder." }
+        if roots.contains(where: { pathInside(real, root: $0.resolvingSymlinksInPath().path) }) { return "Pick a server outside the open folders." }
         return nil
     }
 }

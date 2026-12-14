@@ -1,9 +1,21 @@
 import AppKit
 
-/// Finds language servers, starts one per server binary, routes docs to them.
+/// Finds language servers, starts one per server binary and open folder, routes docs to them.
 final class LSPHub {
     static let shared = LSPHub()
-    var root: URL?
+    /// The open folders. Each needs its own trust; a server starts in the folder that holds the file.
+    var roots: [URL] = [] { didSet { searchDirs = nil } }
+    /// The first open folder (where files outside every folder go).
+    var root: URL? { get { roots.first } set { roots = newValue.map { [$0] } ?? [] } }
+
+    /// The open folder that holds url (the deepest, when folders nest); nil when it is in none.
+    func folder(for url: URL) -> URL? {
+        let p = url.resolvingSymlinksInPath().path
+        return roots.filter { pathInside(p, root: $0.resolvingSymlinksInPath().path) }.max { $0.path.count < $1.path.count }
+    }
+    private static func key(_ cmd: String, _ root: URL) -> String { cmd + "\u{0}" + root.path }
+    private static func cmd(ofKey k: String) -> String { String(k.split(separator: "\u{0}", maxSplits: 1).first ?? "") }
+    private func clients(of cmd: String) -> [LSPClient] { clients.filter { Self.cmd(ofKey: $0.key) == cmd }.map(\.value) }
     var onTokens: (Doc) -> Void = { _ in }
     var onDiagnostics: (URL, [LSPDiagnostic]) -> Void = { _, _ in }
     var onStatus: (String, LSPStatus) -> Void = { _, _ in } // server command, new status
@@ -53,15 +65,15 @@ final class LSPHub {
     /// .restricted when the doc has a server but its folder (or the workspace) is not trusted; else the server's status.
     /// (A separate type: adding a case to LSPStatus would break the exhaustive switch in EditorUI.statusInfo.)
     func status(for d: Doc) -> LSPDocStatus? {
-        guard let cmd = clients.first(where: { d.lsp != nil && $0.value === d.lsp })?.key ?? d.server?.cmd else { return nil } // running one first: the pick can change
+        guard let cmd = clients.first(where: { d.lsp != nil && $0.value === d.lsp }).map({ Self.cmd(ofKey: $0.key) }) ?? d.server?.cmd else { return nil } // running one first: the pick can change
         guard allowed(d.url) else { return .restricted }
         return statuses[cmd].map { .server($0) }
     }
 
-    /// The file and the workspace root must both be trusted: the server starts in the root, whatever file asked.
-    private func allowed(_ url: URL) -> Bool {
-        guard let root else { return false }
-        return LSPHub.isTrusted(url) && LSPHub.isTrusted(root)
+    /// The file and its folder must both be trusted: the server starts in that folder. Trusting one open folder trusts no other.
+    func allowed(_ url: URL) -> Bool {
+        guard let r = folder(for: url) ?? root else { return false }
+        return LSPHub.isTrusted(url) && LSPHub.isTrusted(r)
     }
 
     /// An app started from Finder has no shell PATH, so ask the login shell once, off the main thread.
@@ -70,7 +82,7 @@ final class LSPHub {
             let p = shellPath()
             DispatchQueue.main.async {
                 self.path = p
-                Ripgrep.dirs = sanitizePath(p, root: self.root)
+                Ripgrep.dirs = sanitizePath(p, roots: self.roots)
                 self.statuses = self.statuses.filter { $0.value != .notFound } // look again on the new PATH
                 let w = self.waiting
                 self.waiting = []
@@ -82,7 +94,7 @@ final class LSPHub {
 
     /// Full path of a server binary on the sanitized PATH; nil if missing or PATH isn't known yet.
     func find(_ cmd: String) -> String? {
-        if let p = ServerPaths.get(cmd), ServerPaths.problem(p, root: root) == nil { // picked by hand in Settings
+        if let p = ServerPaths.get(cmd), ServerPaths.problem(p, roots: roots) == nil { // picked by hand in Settings
             return p // ponytail: the real path was checked but the picked one runs (rustup/swiftly proxies dispatch on argv[0]); a link swap needs write access outside the project
         }
         if cmd.contains("/") { // a full path from servers.json
@@ -90,15 +102,16 @@ final class LSPHub {
             return FileManager.default.isExecutableFile(atPath: p) ? p : nil
         }
         guard let path else { return nil }
-        if searchDirs == nil || searchDirs?.root != root?.path { searchDirs = (root?.path, sanitizePath(path, root: root)) }
+        if searchDirs == nil { searchDirs = (nil, sanitizePath(path, roots: roots)) } // cleared when PATH or the folders change
         return searchDirs!.dirs.lazy.map { $0 + "/" + cmd }.first(where: FileManager.default.isExecutableFile)
     }
 
     /// Binary of the running server for cmd, nil when none was started.
-    func exe(for cmd: String) -> String? { clients[cmd]?.exe }
-    func client(_ cmd: String) -> LSPClient? { clients[cmd] }
-    func version(for cmd: String) -> String? { clients[cmd]?.version }
-    func failure(for cmd: String) -> String? { clients[cmd]?.failure }
+    /// ponytail: with one server per folder these answer for the first one; the status bar shows one status per command
+    func exe(for cmd: String) -> String? { clients(of: cmd).first?.exe }
+    func client(_ cmd: String) -> LSPClient? { clients(of: cmd).first }
+    func version(for cmd: String) -> String? { clients(of: cmd).first?.version }
+    func failure(for cmd: String) -> String? { clients(of: cmd).first?.failure }
 
     /// typescript-language-server needs a TypeScript. A project without one (here or in a parent folder)
     /// gets the global install that sits next to the server's own, like VS Code falls back to its bundled one.
@@ -122,17 +135,20 @@ final class LSPHub {
         return nil
     }
 
-    /// Stop the server for cmd and forget it; the caller attaches its docs again. Their diagnostics are dropped.
+    /// Stop the servers for cmd (every folder) and forget them; the caller attaches its docs again. Their diagnostics are dropped.
     func restart(_ cmd: String, files: [URL]) {
-        clients.removeValue(forKey: cmd)?.stop()
+        for k in clients.keys where Self.cmd(ofKey: k) == cmd { clients.removeValue(forKey: k)?.stop() }
         statuses[cmd] = nil
         for u in files { diagnostics[u] = nil }
     }
 
-    func reset(root: URL) {
+    func reset(root: URL) { reset(roots: [root]) }
+
+    /// New set of open folders: every server stops (a running one's PATH may hold a folder just added); the caller attaches docs again.
+    func reset(roots: [URL]) {
         shutdown()
-        self.root = root
-        if let path { Ripgrep.dirs = sanitizePath(path, root: root) }
+        self.roots = roots
+        if let path { Ripgrep.dirs = sanitizePath(path, roots: roots) }
     }
 
     private func setStatus(_ cmd: String, _ s: LSPStatus) {
@@ -142,7 +158,7 @@ final class LSPHub {
 
     /// server/langId override what the Doc's Lang says (for files Lang does not know yet).
     func attach(_ d: Doc, server: (cmd: String, args: [String])? = nil, langId: String? = nil) {
-        guard server ?? d.server != nil, root != nil else { return }
+        guard server ?? d.server != nil, !roots.isEmpty else { return }
         guard allowed(d.url) else {
             d.lsp = nil
             restricted.removeAll { $0.doc == nil || $0.doc === d }
@@ -150,9 +166,10 @@ final class LSPHub {
             return
         }
         guard let path else { waiting.append { [weak self, weak d] in if let d { self?.attach(d, server: server, langId: langId) } }; return }
-        guard let server = server ?? d.server, let root else { return } // after PATH is known: d.server picks the first installed candidate
-        let clean = sanitizePath(path, root: root)
-        var client = clients[server.cmd]
+        guard let server = server ?? d.server, let root = folder(for: d.url) ?? root else { return } // after PATH is known: d.server picks the first installed candidate
+        let clean = sanitizePath(path, roots: roots)
+        let key = Self.key(server.cmd, root)
+        var client = clients[key]
         if client == nil {
             guard statuses[server.cmd] != .notFound else { return }
             guard let exe = find(server.cmd) else {
@@ -169,7 +186,7 @@ final class LSPHub {
                 self?.diagnostics[url] = list
                 self?.onDiagnostics(url, list)
             }
-            clients[server.cmd] = c
+            clients[key] = c
             client = c
             c.begin()
         }

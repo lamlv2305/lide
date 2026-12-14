@@ -11,12 +11,16 @@ struct Hit: Equatable {
 
 /// For finding and running tools: keep absolute entries only, drop folders inside the project (a repo must not
 /// plant its own "rg" or "gopls"), drop repeats. Whole path components are compared, after symlinks.
-func sanitizePath(_ dirs: [String], root: URL?) -> [String] {
-    let rootPath = root?.resolvingSymlinksInPath().path
+func sanitizePath(_ dirs: [String], root: URL?) -> [String] { sanitizePath(dirs, roots: root.map { [$0] } ?? []) }
+
+/// Same, dropping folders inside any of the open folders.
+func sanitizePath(_ dirs: [String], roots: [URL]) -> [String] {
+    let rootPaths = roots.map { $0.resolvingSymlinksInPath().path }
     var seen = Set<String>()
     return dirs.compactMap { d in
         guard d.hasPrefix("/") else { return nil }
-        if let rootPath, pathInside(URL(fileURLWithPath: d).resolvingSymlinksInPath().path, root: rootPath) { return nil }
+        let real = URL(fileURLWithPath: d).resolvingSymlinksInPath().path
+        if rootPaths.contains(where: { pathInside(real, root: $0) }) { return nil }
         let clean = URL(fileURLWithPath: d).standardizedFileURL.path
         return seen.insert(clean).inserted ? clean : nil
     }

@@ -453,7 +453,7 @@ final class SettingsWindow: NSObject, NSTableViewDataSource, NSTableViewDelegate
         let cmd = LanguagePack.allServers[b.tag].spec.cmd
         Self.pickFile(window) { [weak self] path in
             guard let self, let path else { return }
-            if let why = ServerPaths.problem(path, root: LSPHub.shared.root) {
+            if let why = ServerPaths.problem(path, roots: LSPHub.shared.roots) {
                 let a = NSAlert()
                 a.messageText = "Can't use this file for \(cmd)"
                 a.informativeText = why
@@ -631,6 +631,7 @@ func serversSelfTest() {
     ServerPaths.set(cmd, nil)
     w.close()
     serverAfterPathSelfTest(tmp)
+    multiRootSelfTest()
     print("servers selftest ok")
 }
 
@@ -666,4 +667,34 @@ private func serverAfterPathSelfTest(_ tmp: URL) {
     precondition(resolved, "PATH resolved")
     precondition(statuses[first] == nil && statuses[second] != nil,
                  "after PATH is known the installed \(second) starts, not the listed-first \(first): \(statuses)")
+}
+
+/// Two open folders: each needs its own trust, and neither one's folders can supply a server or a PATH entry.
+func multiRootSelfTest() {
+    let fm = FileManager.default, hub = LSPHub.shared
+    let tmp = fm.temporaryDirectory.appendingPathComponent("lide-multiroot-\(getpid())").resolvingSymlinksInPath()
+    let a = tmp.appendingPathComponent("a"), b = tmp.appendingPathComponent("b"), nested = a.appendingPathComponent("inner")
+    let binB = b.appendingPathComponent("bin"), exeB = binB.appendingPathComponent("fake-ls")
+    try? fm.createDirectory(at: binB, withIntermediateDirectories: true)
+    try? fm.createDirectory(at: nested, withIntermediateDirectories: true)
+    fm.createFile(atPath: exeB.path, contents: Data("#!/bin/sh\n".utf8), attributes: [.posixPermissions: 0o755])
+    let savedRoots = hub.roots
+    defer { hub.roots = savedRoots; try? fm.removeItem(at: tmp) }
+
+    precondition(sanitizePath([binB.path, "/usr/bin"], roots: [a, b]) == ["/usr/bin"], "a bin folder inside the second open folder is dropped from PATH")
+    precondition(ServerPaths.problem(exeB.path, roots: [a, b]) != nil, "a server inside the second open folder is refused")
+    precondition(ServerPaths.problem(exeB.path, roots: [a]) == nil, "the same file is fine when that folder is not open")
+
+    hub.roots = [a, b, nested]
+    precondition(hub.folder(for: b.appendingPathComponent("x.go")) == b && hub.folder(for: a.appendingPathComponent("x.go")) == a, "each file maps to its folder")
+    precondition(hub.folder(for: nested.appendingPathComponent("x.go")) == nested, "nested folders: the deepest wins")
+    precondition(hub.folder(for: URL(fileURLWithPath: "/etc/hosts")) == nil, "a file in no open folder has none")
+    LSPHub.trustForThisRun(a) // not saved: the user's trusted folders stay as they are
+    precondition(hub.allowed(a.appendingPathComponent("x.go")), "a file in the trusted folder gets a server")
+    precondition(!hub.allowed(b.appendingPathComponent("x.go")), "trusting one open folder does not trust another")
+    LSPHub.trustForThisRun(b)
+    let c = tmp.appendingPathComponent("c")
+    try? fm.createDirectory(at: c, withIntermediateDirectories: true)
+    hub.roots = [c, b] // the first folder is not trusted: b's files check b's own trust, not the first folder's
+    precondition(hub.allowed(b.appendingPathComponent("x.go")) && !hub.allowed(c.appendingPathComponent("x.go")), "trust is per folder, whichever is first")
 }
