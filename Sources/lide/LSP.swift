@@ -83,7 +83,7 @@ final class LSPHub {
     /// Full path of a server binary on the sanitized PATH; nil if missing or PATH isn't known yet.
     func find(_ cmd: String) -> String? {
         if let p = ServerPaths.get(cmd), ServerPaths.problem(p, root: root) == nil { // picked by hand in Settings
-            return URL(fileURLWithPath: p).resolvingSymlinksInPath().path // run the file that was checked, not a link that can change
+            return p // ponytail: the real path was checked but the picked one runs (rustup/swiftly proxies dispatch on argv[0]); a link swap needs write access outside the project
         }
         if cmd.contains("/") { // a full path from servers.json
             let p = (cmd as NSString).expandingTildeInPath
@@ -510,7 +510,7 @@ final class LSPClient {
     func refreshTokens(_ d: Doc) { whenReady { [weak self, weak d] in if let self, let d { self.requestTokens(d) } } }
 
     /// Big files: ask only for the lines around the screen (gopls refuses whole files over 100 KB).
-    private func requestTokens(_ d: Doc) {
+    private func requestTokens(_ d: Doc, retry: Int = 0) {
         guard !legend.isEmpty else { return }
         let v = d.version
         let length = (d.textView.string as NSString).length
@@ -524,6 +524,12 @@ final class LSPClient {
         }
         request(method, params, decode: { ($0 as? [String: Any])?["data"] as? [Int] }) { [weak self, weak d] data in
             guard let self, let d, d.version == v, let data else { return } // drop stale replies
+            if data.isEmpty && length > 0 && retry < 4 { // sourcekit-lsp answers [] until it has the build settings, and sends no refresh
+                DispatchQueue.main.asyncAfter(deadline: .now() + Double(1 << retry)) { [weak self, weak d] in
+                    if let self, let d, d.version == v { self.requestTokens(d, retry: retry + 1) }
+                }
+                return
+            }
             let t0 = Date()
             d.tokens = decodeTokens(data, lineStarts: d.starts, legend: self.legend, length: (d.textView.string as NSString).length)
             d.tokenRange = covers

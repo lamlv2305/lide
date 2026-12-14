@@ -557,6 +557,7 @@ extension EditorArea {
     func restartServer(_ cmd: String) {
         let running = LSPHub.shared.client(cmd)
         let users = docs.filter { $0.server?.cmd == cmd || (running != nil && $0.lsp === running) }
+        users.forEach { LSPHub.shared.closed($0) } // a doc may sit on another server (the pick changed): close it there
         LSPHub.shared.restart(cmd, files: users.map(\.url))
         for d in users {
             d.lsp = nil
