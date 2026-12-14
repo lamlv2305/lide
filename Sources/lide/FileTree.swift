@@ -25,12 +25,13 @@ final class TreeCell: NSTableCellView {
     let badge = NSTextField(labelWithString: "")
 }
 
-final class FileTree: NSObject, NSOutlineViewDataSource, NSOutlineViewDelegate {
+final class FileTree: NSObject, NSOutlineViewDataSource, NSOutlineViewDelegate, NSMenuDelegate {
     let outline = HoverOutline()
     let scroll: NSScrollView = OverlayScrollView()
     var root: Node?
     var git: GitStatus?
     var onOpen: (URL) -> Void = { _ in }
+    var menuItems: (URL, Bool) -> [NSMenuItem] = { _, _ in [] } // right-click: the clicked row, or the project folder
 
     override init() {
         super.init()
@@ -47,6 +48,8 @@ final class FileTree: NSObject, NSOutlineViewDataSource, NSOutlineViewDelegate {
         outline.delegate = self
         outline.target = self
         outline.action = #selector(clicked)
+        outline.menu = NSMenu()
+        outline.menu?.delegate = self
         scroll.documentView = outline
         scroll.hasVerticalScroller = true
         scroll.drawsBackground = true
@@ -139,6 +142,28 @@ final class FileTree: NSObject, NSOutlineViewDataSource, NSOutlineViewDelegate {
             badge.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
         ])
         return cell
+    }
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.removeAllItems()
+        let row = outline.clickedRow
+        if row >= 0, let n = outline.item(atRow: row) as? Node { menuItems(n.url, n.isDir).forEach(menu.addItem) }
+        else if let r = root { menuItems(r.url, true).forEach(menu.addItem) }
+    }
+
+    /// List dir again after a change made from lide (new, rename, trash). Expanded folders stay expanded.
+    func reload(_ dir: URL) {
+        let p = dir.standardizedFileURL.path
+        func find(_ n: Node) -> Node? {
+            if n.url.standardizedFileURL.path == p { return n }
+            return n.children.lazy.compactMap(find).first
+        }
+        guard let r = root, let n = find(r) else { return }
+        n.loaded = false
+        load(n) { [weak self] in
+            guard let self else { return }
+            if n === self.root { self.outline.reloadData() } else { self.outline.reloadItem(n, reloadChildren: true) }
+        }
     }
 
     @objc private func clicked() {

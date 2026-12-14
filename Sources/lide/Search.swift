@@ -160,6 +160,7 @@ final class SearchWindow: NSPanel {
 final class SearchPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSTextFieldDelegate, NSWindowDelegate {
     enum Mode { case files, text }
     var root: URL?
+    private(set) var scope: URL? // Find in Folder: text search in this folder only (inside root)
     var onPick: (URL, Hit?) -> Void = { _, _ in }
     var onReplace: (_ query: String, _ files: [URL], _ truncated: Bool) -> Void = { _, _, _ in } // Opt-Enter in text mode
     private(set) var mode = Mode.files
@@ -223,15 +224,16 @@ final class SearchPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate, N
         return w
     }()
 
-    func show(_ m: Mode, over parent: NSWindow) {
+    func show(_ m: Mode, over parent: NSWindow, scope: URL? = nil) {
         guard let root else { return }
         mode = m
+        self.scope = m == .text ? scope : nil
         let p = panel
         if p.parent == nil { parent.addChildWindow(p, ordered: .above) }
         let f = parent.frame
         p.setFrameOrigin(NSPoint(x: f.midX - p.frame.width / 2, y: f.maxY - p.frame.height - 60))
         p.makeKeyAndOrderFront(nil)
-        field.placeholderString = m == .files ? "Go to file by name" : "Find in all files"
+        field.placeholderString = m == .files ? "Go to file by name" : scope.map { "Find in \($0.lastPathComponent)" } ?? "Find in all files"
         field.stringValue = m == .text ? lastText : ""
         field.selectText(nil)
         hits = []
@@ -292,7 +294,7 @@ final class SearchPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate, N
         status.stringValue = "searching…"
         reload()
         let rootPath = root.path
-        rg.start(Ripgrep.textArgs(q, root: rootPath), parse: { Ripgrep.parse($0, root: rootPath) }, onBatch: { [weak self] batch in
+        rg.start(Ripgrep.textArgs(q, root: scope?.path ?? rootPath), parse: { Ripgrep.parse($0, root: rootPath) }, onBatch: { [weak self] batch in
             guard let self else { return false }
             for h in batch { self.add(h) }
             self.reload()

@@ -116,6 +116,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         window.contentView = rootView
         rootView.split.setPosition(260, ofDividerAt: 0)
         tree.onOpen = { [weak self] url in self?.editor.open(url) }
+        tree.menuItems = { [weak self] url, isDir in self?.treeMenuItems(url, isDir: isDir) ?? [] }
         editor.onTabs = { [weak self] in
             guard let self else { return }
             self.saveSession()
