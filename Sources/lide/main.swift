@@ -31,7 +31,7 @@ app.run()
 /// Only settings keys: recent folders and sessions belong to the user's own runs.
 func keepingSettings(_ body: () -> Void) {
     let keys = ["autoClosePairs", "detectIndentation", "fontName", "fontSize", "formatOnSave", "iconTheme", "indentGuides",
-                "insertFinalNewline", "insertSpaces", "lineHeight", "tabSize", "trimTrailingWhitespace", "wordWrap", "lastRoot"]
+                "insertFinalNewline", "insertSpaces", "lineHeight", "tabSize", "themeDark", "themeLight", "trimTrailingWhitespace", "wordWrap", "lastRoot"]
     let d = UserDefaults.standard
     let snap = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("lide-selftest-settings.plist")
     func restore(_ saved: [String: Any]) { for k in keys { if let v = saved[k] { d.set(v, forKey: k) } else { d.removeObject(forKey: k) } } }
@@ -72,6 +72,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     var sessionDefaults: UserDefaults? = .standard // tabs per folder and recent folders; nil: not kept
     private var appearanceObs: NSKeyValueObservation?
 
+    /// The palette changed (a theme pick, or light/dark flipped): repaint everything that holds a fixed color.
+    func themeChanged() {
+        editor.themeChanged()
+        tree.themeChanged()
+        palettes.panel.restyle()
+        restyleViews(in: [window])
+    }
+
     /// Window, panels and wiring. No ordering front, no activation: --render uses it too.
     func buildWindow() {
         UserServers.load()
@@ -84,7 +92,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         window.delegate = self // appearance follows the system
         // syntax and LSP colors are written as plain temporary attributes: recolor when light/dark flips
         appearanceObs = window.observe(\.effectiveAppearance) { [weak self] _, _ in
-            DispatchQueue.main.async { guard let self else { return }; self.editor.docs.forEach { self.editor.paint($0) } }
+            DispatchQueue.main.async { self?.themeChanged() }
         }
         if !headless { window.center(); window.setFrameAutosaveName("main") }
         rootView.split.addArrangedSubview(tree.scroll)

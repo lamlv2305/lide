@@ -1,16 +1,33 @@
 import AppKit
 
-/// lide --render [--restricted] <dir> <project> [file] (flags anywhere): build the real window offscreen (never shown, no Dock icon, no activation),
+/// lide --render [--restricted] [--theme-dark <name>] [--theme-light <name>] <dir> <project> [file] (flags anywhere): build the real window offscreen (never shown, no Dock icon, no activation),
 /// write main-dark/main-light/palette-dark/commands-dark.png (+ diag/hover/completion when a language server answers) into dir, then exit.
 func renderMain(args: [String]) -> Never {
-    let usage = "usage: lide --render [--restricted] <dir> <project> [file]"
+    let usage = "usage: lide --render [--restricted] [--theme-dark <name>] [--theme-light <name>] <dir> <project> [file]"
     var pos: [String] = []
-    for a in args.dropFirst() where a != "--render" && a != "--restricted" {
+    var picks: [String: String] = [:] // theme pref -> name, for this run only
+    var rest = args.dropFirst()[...]
+    while let a = rest.popFirst() {
+        if a == "--render" || a == "--restricted" { continue }
+        if a == "--theme-dark" || a == "--theme-light" {
+            let dark = a == "--theme-dark"
+            guard let n = rest.popFirst(), Themes.all.contains(where: { $0.name == n && $0.dark == dark }) else {
+                let names = Themes.all.filter { $0.dark == dark }.map(\.name).joined(separator: ", ")
+                FileHandle.standardError.write("\(a) needs one of: \(names)\n".data(using: .utf8)!); exit(2)
+            }
+            picks[dark ? "themeDark" : "themeLight"] = n
+            continue
+        }
         if a.hasPrefix("--") { FileHandle.standardError.write("unknown option \(a)\n\(usage)\n".data(using: .utf8)!); exit(2) }
         pos.append(a)
     }
     guard pos.count == 2 || pos.count == 3 else { FileHandle.standardError.write((usage + "\n").data(using: .utf8)!); exit(2) }
     let (dir, project, file) = (pos[0], pos[1], pos.count == 3 ? pos[2] : nil)
+    if !picks.isEmpty { // the argument domain is read before the saved prefs and never written, so the user's own pick stays
+        let ud = UserDefaults.standard
+        ud.setVolatileDomain((ud.volatileDomain(forName: UserDefaults.argumentDomain)).merging(picks) { $1 }, forName: UserDefaults.argumentDomain)
+        Style.picks.reload()
+    }
     _ = NSApplication.shared
     NSApp.setActivationPolicy(.prohibited)
     let d = AppDelegate()

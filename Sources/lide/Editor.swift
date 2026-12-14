@@ -608,6 +608,24 @@ final class EditorArea: NSObject, NSTextViewDelegate {
         docShown(d)
     }
 
+    /// The palette changed without an appearance change. Syntax colors are fixed temporary attributes, so repaint them:
+    /// the lines around the screen now, the rest when scrolled to (painted is reset, onScroll compares it).
+    func themeChanged() {
+        for d in docs {
+            let tv = d.textView
+            tv.backgroundColor = Theme.background
+            tv.insertionPointColor = Theme.text
+            tv.selectedTextAttributes = [.backgroundColor: Theme.selection]
+            d.scroll.backgroundColor = Theme.background
+            d.painted = NSRange(location: 0, length: 0)
+            paint(d)
+            d.gutter?.needsDisplay = true
+            tv.needsDisplay = true
+        }
+        closePopups()
+        if let d = current { paintMatches(d) }
+    }
+
     /// Colors for md, json, yaml (regex). Whole file, or for large files only the lines around the screen.
     /// The regex runs off the main thread when the range is big; colors are applied on main.
     /// Languages with a grammar go through paintSyntax.

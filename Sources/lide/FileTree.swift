@@ -53,6 +53,12 @@ final class FileTree: NSObject, NSOutlineViewDataSource, NSOutlineViewDelegate {
         scroll.backgroundColor = Style.dyn { $0.panel }
     }
 
+    func themeChanged() {
+        outline.backgroundColor = Style.dyn { $0.panel }
+        scroll.backgroundColor = Style.dyn { $0.panel }
+        refresh()
+    }
+
     func setRoot(_ url: URL) {
         let r = Node(url, true)
         root = r
