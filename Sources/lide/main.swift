@@ -78,7 +78,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         editor.themeChanged()
         tree.themeChanged()
         palettes.panel.restyle()
-        restyleViews(in: [window])
+        restyleViews(in: [window] + [settings.window].compactMap { $0 })
     }
 
     /// A file in the themes folder was added, changed or removed.

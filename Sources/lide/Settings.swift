@@ -72,39 +72,52 @@ final class SettingsWindow: NSObject, NSTableViewDataSource, NSTableViewDelegate
     func reload() { if window?.isVisible == true { render() } }
 
     private func build() {
-        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 760, height: 460), styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
+        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 820, height: 580), styleMask: [.titled, .closable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
         w.title = "Settings"
+        w.titleVisibility = .hidden
+        w.titlebarAppearsTransparent = true
         w.isReleasedWhenClosed = false
-        w.minSize = NSSize(width: 680, height: 400)
+        w.minSize = NSSize(width: 700, height: 420)
 
         sidebar.addTableColumn(NSTableColumn(identifier: .init("s")))
         sidebar.headerView = nil
-        sidebar.style = .sourceList
-        sidebar.rowHeight = 28
+        sidebar.style = .plain
+        sidebar.rowHeight = 32
+        sidebar.intercellSpacing = NSSize(width: 0, height: 2)
+        sidebar.backgroundColor = .clear
         sidebar.dataSource = self
         sidebar.delegate = self
         let side = NSScrollView()
         side.documentView = sidebar
         side.drawsBackground = false
-        let bg = NSVisualEffectView()
-        bg.material = .sidebar
-        bg.blendingMode = .behindWindow
 
         page.orientation = .vertical
         page.alignment = .leading
-        page.spacing = 12
-        page.edgeInsets = NSEdgeInsets(top: 20, left: 28, bottom: 20, right: 28)
+        page.spacing = 8
+        page.edgeInsets = NSEdgeInsets(top: 44, left: 32, bottom: 32, right: 32)
+        let doc = FlippedView()
+        page.translatesAutoresizingMaskIntoConstraints = false
+        doc.addSubview(page)
+        let scroll = NSScrollView()
+        scroll.documentView = doc
+        scroll.drawsBackground = false
+        scroll.hasVerticalScroller = true
+        scroll.automaticallyAdjustsContentInsets = false
+        doc.translatesAutoresizingMaskIntoConstraints = false
 
-        let content = NSView()
-        for v in [bg, side, page] { v.translatesAutoresizingMaskIntoConstraints = false; content.addSubview(v) }
+        let content = SettingsBackground()
+        content.sidebarWidth = Self.sidebarWidth
+        for v in [side, scroll] { v.translatesAutoresizingMaskIntoConstraints = false; content.addSubview(v) }
         NSLayoutConstraint.activate([
-            bg.topAnchor.constraint(equalTo: content.topAnchor), bg.bottomAnchor.constraint(equalTo: content.bottomAnchor),
-            bg.leadingAnchor.constraint(equalTo: content.leadingAnchor), bg.widthAnchor.constraint(equalToConstant: 200),
-            side.topAnchor.constraint(equalTo: content.topAnchor, constant: 10), side.bottomAnchor.constraint(equalTo: content.bottomAnchor),
-            side.leadingAnchor.constraint(equalTo: bg.leadingAnchor), side.trailingAnchor.constraint(equalTo: bg.trailingAnchor),
-            page.topAnchor.constraint(equalTo: content.topAnchor), page.leadingAnchor.constraint(equalTo: bg.trailingAnchor),
-            page.trailingAnchor.constraint(equalTo: content.trailingAnchor),
-            page.bottomAnchor.constraint(lessThanOrEqualTo: content.bottomAnchor),
+            side.topAnchor.constraint(equalTo: content.topAnchor, constant: 48), side.bottomAnchor.constraint(equalTo: content.bottomAnchor),
+            side.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 10), side.widthAnchor.constraint(equalToConstant: Self.sidebarWidth - 20),
+            scroll.topAnchor.constraint(equalTo: content.topAnchor), scroll.bottomAnchor.constraint(equalTo: content.bottomAnchor),
+            scroll.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: Self.sidebarWidth + 1), scroll.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+            doc.topAnchor.constraint(equalTo: scroll.contentView.topAnchor), doc.leadingAnchor.constraint(equalTo: scroll.contentView.leadingAnchor),
+            doc.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor),
+            page.topAnchor.constraint(equalTo: doc.topAnchor), page.bottomAnchor.constraint(equalTo: doc.bottomAnchor),
+            page.centerXAnchor.constraint(equalTo: doc.centerXAnchor), page.widthAnchor.constraint(lessThanOrEqualToConstant: 720),
+            page.widthAnchor.constraint(equalTo: doc.widthAnchor).withPriority(.defaultHigh),
         ])
         w.contentView = content
         window = w
@@ -114,6 +127,8 @@ final class SettingsWindow: NSObject, NSTableViewDataSource, NSTableViewDelegate
         w.center()
     }
 
+    private static let sidebarWidth: CGFloat = 210
+
     // MARK: sidebar
 
     func numberOfRows(in t: NSTableView) -> Int { Section.allCases.count }
@@ -122,19 +137,20 @@ final class SettingsWindow: NSObject, NSTableViewDataSource, NSTableViewDelegate
         let s = Section(rawValue: row)!
         let cell = NSTableCellView()
         let icon = NSImageView(image: NSImage(systemSymbolName: s.symbol, accessibilityDescription: nil)!)
-        let label = NSTextField(labelWithString: s.title)
-        cell.imageView = icon
-        cell.textField = label
-        let st = NSStackView(views: [icon, label])
-        st.spacing = 6
-        st.translatesAutoresizingMaskIntoConstraints = false
-        cell.addSubview(st)
-        NSLayoutConstraint.activate([
-            st.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 4),
-            st.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
+        icon.symbolConfiguration = .init(pointSize: 13, weight: .regular)
+        icon.contentTintColor = Style.dyn { $0.muted }
+        icon.imageAlignment = .alignCenter
+        let label = Self.label(s.title, 13, .medium, Style.dyn { $0.text })
+        for v in [icon, label] { v.translatesAutoresizingMaskIntoConstraints = false; cell.addSubview(v) }
+        NSLayoutConstraint.activate([ // a fixed icon box: labels line up whatever the symbol's width
+            icon.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 10), icon.widthAnchor.constraint(equalToConstant: 18),
+            icon.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
+            label.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 10), label.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
         ])
         return cell
     }
+
+    func tableView(_ t: NSTableView, rowViewForRow row: Int) -> NSTableRowView? { StyledRowView() }
 
     func tableViewSelectionDidChange(_ n: Notification) {
         guard let s = Section(rawValue: sidebar.selectedRow) else { return }
@@ -144,31 +160,58 @@ final class SettingsWindow: NSObject, NSTableViewDataSource, NSTableViewDelegate
 
     // MARK: pages
 
+    private var subtitle: String {
+        switch section {
+        case .editor: "Font, indentation, and what happens when you save."
+        case .appearance: "Color themes and file icons."
+        case .servers: "Errors, hover, completion and go to definition. lide finds servers on your shell PATH; without one, a file gets basic colors only."
+        }
+    }
+
     private func render() {
-        let title = NSTextField(labelWithString: section.title)
-        title.font = .systemFont(ofSize: 20, weight: .semibold)
-        var views: [NSView] = [title]
+        let sub = Self.label(subtitle, 13, .regular, Style.dyn { $0.muted })
+        sub.lineBreakMode = .byWordWrapping
+        sub.maximumNumberOfLines = 0
+        sub.preferredMaxLayoutWidth = 460
+        var views: [NSView] = [Self.label(section.title, 24, .semibold, Style.dyn { $0.text }), sub]
         switch section {
         case .editor: views += editorRows()
         case .appearance:
             let icons = segmented(IconTheme.allCases.map(\.rawValue), IconTheme.allCases.firstIndex(of: Icons.theme) ?? 0, #selector(iconsChanged))
-            views += rows([
+            let folder = NSButton(title: "Open Themes Folder", target: self, action: #selector(openThemes))
+            let files = Themes.fileErrors.isEmpty
+                ? "Zed (.json), Base16 (.yaml) or Helix (.toml) files in ~/.config/lide/themes show in the lists above."
+                : "Not used: " + Themes.fileErrors.prefix(10).joined(separator: "\n") + (Themes.fileErrors.count > 10 ? "\nand \(Themes.fileErrors.count - 10) more" : "")
+            views += group("Theme", [
                 row("Dark theme", "Colors when macOS is dark.", themePopUp(dark: true)),
                 row("Light theme", "Colors when macOS is light.", themePopUp(dark: false)),
-                row("File Icons", "Icon set in the file tree.", icons),
+                row("Theme files", files, folder, error: !Themes.fileErrors.isEmpty),
             ])
-            let files = NSTextField(wrappingLabelWithString: Themes.fileErrors.isEmpty
-                ? "Add Zed (.json), Base16 (.yaml) or Helix (.toml) themes to ~/.config/lide/themes. They show in the lists above."
-                : "Theme files not used:\n" + Themes.fileErrors.prefix(10).joined(separator: "\n") + (Themes.fileErrors.count > 10 ? "\nand \(Themes.fileErrors.count - 10) more" : ""))
-            files.preferredMaxLayoutWidth = 420
-            files.textColor = Themes.fileErrors.isEmpty ? .secondaryLabelColor : .systemRed
-            views += [files, NSStackView(views: [NSButton(title: "Open Themes Folder", target: self, action: #selector(openThemes)), NSView()])]
+            views += group("Files", [row("File icons", "Icon set in the file tree.", icons)])
         case .servers: views += serverRows()
         }
         page.setViews(views, in: .top)
-        page.setCustomSpacing(18, after: title)
+        page.setCustomSpacing(4, after: views[0])
+        page.setCustomSpacing(16, after: views[1])
         let inset = page.edgeInsets.left + page.edgeInsets.right
         for v in views { v.widthAnchor.constraint(equalTo: page.widthAnchor, constant: -inset).isActive = true }
+    }
+
+    static func label(_ s: String, _ size: CGFloat, _ weight: NSFont.Weight, _ color: NSColor) -> NSTextField {
+        let t = NSTextField(labelWithString: s)
+        t.font = .systemFont(ofSize: size, weight: weight)
+        t.textColor = color
+        return t
+    }
+
+    /// A heading and a card holding the rows.
+    private func group(_ title: String?, _ rows: [NSView]) -> [NSView] {
+        let card = SettingsCard(rows)
+        guard let title else { return [card] }
+        let h = Self.label(title, 13, .semibold, Style.dyn { $0.text })
+        let spacer = NSView()
+        spacer.heightAnchor.constraint(equalToConstant: 8).isActive = true
+        return [spacer, h, card]
     }
 
     private func editorRows() -> [NSView] {
@@ -205,16 +248,19 @@ final class SettingsWindow: NSObject, NSTableViewDataSource, NSTableViewDelegate
             return t
         }
 
-        return rows([
+        return group("Font", [
             row("Font", "Monospaced fonts installed on this Mac.", families),
             row("Font Size", "Also View → Bigger / Smaller (⌘= / ⌘-).", sizeBox),
             row("Line Height", "Space between lines, as a multiple of the font size.", heights),
+        ]) + group("Indentation", [
             row("Tab Size", "Width of a tab, and the indent step when a file shows none.", tabs),
             row("Insert Spaces", "Tab inserts spaces, unless the file is indented with tabs.", toggle(Prefs.insertSpaces, #selector(spacesChanged))),
             row("Detect Indentation", "Guess tabs or spaces and the step from the file.", toggle(Prefs.detectIndentation, #selector(detectChanged))),
             row("Indent Guides", "Thin lines at each indent level.", toggle(Prefs.indentGuides, #selector(guidesChanged))),
+        ]) + group("Editing", [
             row("Word Wrap", "Wrap long lines at the window edge instead of scrolling sideways.", toggle(Prefs.wordWrap, #selector(wrapChanged))),
             row("Auto Close Brackets", "Typing ( [ { or a quote adds the closing one.", toggle(Prefs.autoClosePairs, #selector(pairsChanged))),
+        ]) + group("On Save", [
             row("Format on Save", "Ask the language server to format the file when you save.", toggle(Prefs.formatOnSave, #selector(formatChanged))),
             row("Trim Trailing Whitespace", "On save, remove spaces and tabs at line ends (not in Markdown).", toggle(Prefs.trimTrailingWhitespace, #selector(trimChanged))),
             row("Insert Final Newline", "On save, end the file with a line break.", toggle(Prefs.insertFinalNewline, #selector(finalNewlineChanged))),
@@ -222,9 +268,6 @@ final class SettingsWindow: NSObject, NSTableViewDataSource, NSTableViewDelegate
     }
 
     private func serverRows() -> [NSView] {
-        let note = NSTextField(wrappingLabelWithString: "lide finds language servers on your shell PATH; without one, a file gets basic colors only. Install a missing one in a terminal, then click Check Again.")
-        note.preferredMaxLayoutWidth = 420
-        note.textColor = .secondaryLabelColor
         var list: [NSView] = []
         for (i, s) in knownServers.enumerated() {
             let exe = checking ? nil : LSPHub.shared.find(s.cmd)
@@ -236,7 +279,7 @@ final class SettingsWindow: NSObject, NSTableViewDataSource, NSTableViewDelegate
             } else if let exe {
                 list.append(row(s.cmd, "\(s.langs) · \(exe)", nil, icon: icon))
             } else {
-                let cmd = NSTextField(labelWithString: s.install)
+                let cmd = Self.label(s.install, 11, .regular, Style.dyn { $0.text })
                 cmd.isSelectable = true
                 cmd.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
                 let copy = NSButton(title: "Copy", target: self, action: #selector(copyInstall(_:)))
@@ -251,34 +294,20 @@ final class SettingsWindow: NSObject, NSTableViewDataSource, NSTableViewDelegate
             let what = (s.name ?? s.languageId) + " (" + s.extensions.map { "." + $0.trimmingCharacters(in: CharacterSet(charactersIn: ".")) }.joined(separator: " ") + ")"
             list.append(row(s.command, "\(what) · " + (checking ? "checking…" : exe ?? "not found"), nil, icon: icon))
         }
-        let user = NSTextField(wrappingLabelWithString: UserServers.error.map { "servers.json is not used: \($0)." }
-            ?? "Add servers for other file types (Protobuf, Kotlin…) or replace a built-in one in ~/.config/lide/servers.json.")
-        user.preferredMaxLayoutWidth = 420
-        user.textColor = UserServers.error == nil ? .secondaryLabelColor : .systemRed
         let again = NSButton(title: "Check Again", target: self, action: #selector(recheck))
         let edit = NSButton(title: "Edit servers.json", target: self, action: #selector(editServers))
-        let footer = NSStackView(views: [again, edit, NSView()])
-        return [note] + rows(list) + [user, footer]
+        let custom = row("servers.json", UserServers.error.map { "Not used: \($0)." }
+            ?? "Add servers for other file types (Protobuf, Kotlin…) or replace a built-in one in ~/.config/lide/servers.json.", edit, error: UserServers.error != nil)
+        return group("Installed", list) + group("Custom", [custom]) + [NSStackView(views: [again, NSView()])]
     }
 
-    /// Rows with a line between them.
-    private func rows(_ rs: [NSView]) -> [NSView] {
-        rs.enumerated().flatMap { i, r -> [NSView] in
-            guard i > 0 else { return [r] }
-            let line = NSBox()
-            line.boxType = .separator
-            return [line, r]
-        }
-    }
-
-    private func row(_ title: String, _ note: String, _ control: NSView?, icon: NSView? = nil, extra: [NSView] = []) -> NSView {
-        let t = NSTextField(labelWithString: title)
-        t.font = .systemFont(ofSize: 13, weight: .medium)
-        let n = NSTextField(labelWithString: note)
-        n.font = .systemFont(ofSize: 11)
-        n.textColor = .secondaryLabelColor
+    private func row(_ title: String, _ note: String, _ control: NSView?, icon: NSView? = nil, extra: [NSView] = [], error: Bool = false) -> NSView {
+        let t = Self.label(title, 13, .medium, Style.dyn { $0.text })
+        let n = Self.label(note, 12, .regular, error ? .systemRed : Style.dyn { $0.muted })
         n.isSelectable = true
-        n.lineBreakMode = .byTruncatingMiddle
+        n.lineBreakMode = .byWordWrapping
+        n.maximumNumberOfLines = 0
+        n.preferredMaxLayoutWidth = 380
         n.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         let text = NSStackView(views: [t, n] + extra)
         text.orientation = .vertical
@@ -290,7 +319,7 @@ final class SettingsWindow: NSObject, NSTableViewDataSource, NSTableViewDelegate
         let r = NSStackView(views: [icon, text, control].compactMap { $0 })
         r.distribution = .fill
         r.alignment = .centerY
-        r.spacing = 10
+        r.spacing = 12
         return r
     }
 
@@ -364,4 +393,63 @@ final class SettingsWindow: NSObject, NSTableViewDataSource, NSTableViewDelegate
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(knownServers[b.tag].install, forType: .string)
     }
+}
+
+/// shadcn-style card: rounded, 1px border, rows split by thin lines, theme colors.
+final class SettingsCard: StyledView {
+    init(_ rows: [NSView]) {
+        super.init(frame: .zero)
+        wantsLayer = true
+        layer?.cornerRadius = 8
+        layer?.borderWidth = 1
+        let stack = NSStackView()
+        stack.orientation = .vertical
+        stack.spacing = 0
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.topAnchor.constraint(equalTo: topAnchor), stack.bottomAnchor.constraint(equalTo: bottomAnchor),
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor), stack.trailingAnchor.constraint(equalTo: trailingAnchor),
+        ])
+        for (i, r) in rows.enumerated() {
+            if i > 0 {
+                let line = SettingsLine()
+                stack.addArrangedSubview(line)
+                line.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+            }
+            r.translatesAutoresizingMaskIntoConstraints = false
+            let pad = NSView()
+            pad.addSubview(r)
+            NSLayoutConstraint.activate([
+                r.topAnchor.constraint(equalTo: pad.topAnchor, constant: 14), r.bottomAnchor.constraint(equalTo: pad.bottomAnchor, constant: -14),
+                r.leadingAnchor.constraint(equalTo: pad.leadingAnchor, constant: 16), r.trailingAnchor.constraint(equalTo: pad.trailingAnchor, constant: -16),
+            ])
+            stack.addArrangedSubview(pad)
+            pad.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+        }
+        restyle()
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    override func restyle() { layer?.backgroundColor = pal.bg.cgColor; layer?.borderColor = pal.border.cgColor }
+}
+
+final class SettingsLine: StyledView {
+    override var intrinsicContentSize: NSSize { NSSize(width: NSView.noIntrinsicMetric, height: 1) }
+    override func draw(_ dirty: NSRect) { pal.borderVariant.setFill(); bounds.fill() }
+}
+
+/// Window background: the panel color, a border right of the sidebar.
+final class SettingsBackground: StyledView {
+    var sidebarWidth: CGFloat = 200
+    override func draw(_ dirty: NSRect) {
+        let p = pal
+        p.panel.setFill(); bounds.fill() // cards sit on it in the editor bg
+        p.border.setFill(); NSRect(x: sidebarWidth, y: 0, width: 1, height: bounds.height).fill()
+    }
+}
+
+final class FlippedView: NSView { override var isFlipped: Bool { true } }
+
+extension NSLayoutConstraint {
+    func withPriority(_ p: NSLayoutConstraint.Priority) -> NSLayoutConstraint { priority = p; return self }
 }
