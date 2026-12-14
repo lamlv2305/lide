@@ -45,6 +45,17 @@ lide uses the servers already on your `PATH`; it does not download anything. Ins
 | Rust | `rustup component add rust-analyzer` |
 | JavaScript, TypeScript | `npm install -g typescript typescript-language-server` |
 | YAML | `npm install -g yaml-language-server` |
+| Swift | `sourcekit-lsp`, comes with Xcode |
+| C, C++ | `clangd`, comes with Xcode's command line tools, or `brew install llvm` |
+| Python | `brew install basedpyright` (or pyright, or `pip install python-lsp-server`) |
+| Solidity | `npm install @nomicfoundation/solidity-language-server -g` |
+| Java | `brew install jdtls` |
+| Lua | `brew install lua-language-server` |
+| Ruby | `gem install ruby-lsp` |
+| Zig | `zls`, see zigtools.org/zls/install (its version must match your Zig) |
+| Bash | `npm i -g bash-language-server` |
+
+Besides `PATH`, lide looks in Homebrew's folders, `~/.cargo/bin`, `~/go/bin`, `~/.local/bin` and a few other usual places. A server installed somewhere else can be picked in Settings > Language Servers > Choose… (it must be outside the project folder). Each server row also has the install command and a link to its official guide.
 
 To add servers for other file types, or to replace a built-in one, list them in `~/.config/lide/servers.json` (Settings > Language Servers > Edit servers.json). lide reloads the file when you save it.
 
