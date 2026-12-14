@@ -135,7 +135,7 @@ func indentBlock(_ tv: NSTextView, unit: String, out: Bool) -> Bool {
     return true
 }
 
-/// The editor's text view: indent guides and diagnostic squiggles behind the text, plus the key and mouse hooks of EditorUI.swift.
+/// The editor's text view: indent guides and diagnostic squiggles behind the text, plus the key and mouse hooks of EditorWiring.swift.
 final class EditorTextView: NSTextView {
     weak var doc: Doc?
     var onFinder: ((Int) -> Void)? // NSTextFinder.Action raw value of the menu item: Cmd-F, Cmd-G, Shift-Cmd-G
@@ -148,6 +148,7 @@ final class EditorTextView: NSTextView {
     var expandStack: [NSRange] = [], expandedTo: NSRange? // expand selection history, for shrink
     var extraCarets: [Int] = [] // carets after the first when several are empty (NSTextView can't hold them)
     var settingCarets = false
+    var linkRange: NSRange? // the word underlined while Cmd is held over it (EditorLink.swift)
 
     /// VS Code dark: editorIndentGuide.background; on a light editor the same line in black.
     var guideColor: NSColor { Style.pal(effectiveAppearance).dark ? NSColor(white: 1, alpha: 0.1) : NSColor(white: 0, alpha: 0.1) }
@@ -208,9 +209,11 @@ final class EditorTextView: NSTextView {
     }
 
     /// The character under the pointer, nil past the end of a line or below the text.
-    func charIndex(at e: NSEvent) -> Int? {
+    func charIndex(at e: NSEvent) -> Int? { charIndex(atWindowPoint: e.locationInWindow) }
+
+    func charIndex(atWindowPoint wp: NSPoint) -> Int? {
         guard let lm = layoutManager, let tc = textContainer, let ts = textStorage, ts.length > 0 else { return nil }
-        let p = convert(e.locationInWindow, from: nil), o = textContainerOrigin
+        let p = convert(wp, from: nil), o = textContainerOrigin
         let pt = NSPoint(x: p.x - o.x, y: p.y - o.y)
         var frac: CGFloat = 0
         let g = lm.glyphIndex(for: pt, in: tc, fractionOfDistanceThroughGlyph: &frac)
@@ -219,11 +222,13 @@ final class EditorTextView: NSTextView {
     }
 
     override func mouseDown(with e: NSEvent) {
+        updateLink(cmd: false)
         if e.modifierFlags.contains(.command), let h = onCmdClick, let i = charIndex(at: e), h(i) { return }
         super.mouseDown(with: e)
     }
-    override func mouseMoved(with e: NSEvent) { super.mouseMoved(with: e); onHover?(charIndex(at: e)) }
-    override func mouseExited(with e: NSEvent) { super.mouseExited(with: e); onHover?(nil) }
+    override func mouseMoved(with e: NSEvent) { super.mouseMoved(with: e); onHover?(charIndex(at: e)); updateLink(cmd: e.modifierFlags.contains(.command)) }
+    override func mouseExited(with e: NSEvent) { super.mouseExited(with: e); onHover?(nil); updateLink(cmd: false) }
+    override func flagsChanged(with e: NSEvent) { super.flagsChanged(with: e); updateLink(cmd: e.modifierFlags.contains(.command)) }
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
         if let a = hoverArea { removeTrackingArea(a) }
@@ -235,6 +240,7 @@ final class EditorTextView: NSTextView {
     override func drawBackground(in rect: NSRect) {
         super.drawBackground(in: rect)
         drawSquiggles(in: rect)
+        drawDiagMessages(in: rect)
         drawBracketMatch(in: rect)
         guard Prefs.indentGuides, let d = doc, let lm = layoutManager, let tc = textContainer else { return }
         let ns = d.ns
@@ -259,6 +265,23 @@ final class EditorTextView: NSTextView {
             for col in stride(from: 0, to: c, by: step) {
                 NSRect(x: (x0 + CGFloat(col) * d.charWidth).rounded(), y: lr.minY + o.y, width: 1, height: h).fill()
             }
+        }
+    }
+
+    /// The worst diagnostic's first message line after the end of each line in view, in the severity color.
+    private func drawDiagMessages(in rect: NSRect) {
+        guard let d = doc, let lm = layoutManager, let tc = textContainer, let font, d.ns.length > 0 else { return }
+        let o = textContainerOrigin, ns = d.ns, s = d.starts
+        let vis = lm.characterRange(forGlyphRange: lm.glyphRange(forBoundingRect: rect.offsetBy(dx: -o.x, dy: -o.y), in: tc), actualGlyphRange: nil)
+        let pal = Style.pal(effectiveAppearance)
+        for (line, m) in d.diagMarks(in: vis) where m.severity <= 2 { // errors and warnings; hints and info would crowd the code
+            var end = line + 1 < s.count ? s[line + 1] : ns.length
+            while end > s[line], ns.character(at: end - 1) == 10 || ns.character(at: end - 1) == 13 { end -= 1 }
+            let used = lm.lineFragmentUsedRect(forGlyphAt: lm.glyphIndexForCharacter(at: max(s[line], end - 1)), effectiveRange: nil)
+            let x = (end > s[line] ? used.maxX : used.minX) + o.x + d.charWidth * 3
+            let msg = m.message.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
+            (msg as NSString).draw(at: NSPoint(x: x, y: used.minY + o.y),
+                                   withAttributes: [.font: font, .foregroundColor: pal.severity(m.severity).withAlphaComponent(0.75)])
         }
     }
 
