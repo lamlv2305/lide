@@ -116,6 +116,9 @@ func renderMain(args: [String]) -> Never {
         w.setContentSize(NSSize(width: 820, height: 1100)) // the whole page, not only the first screen
         for dark in name == "appearance" ? [true, false] : [true] { snap(w, "settings-\(name)-\(dark ? "dark" : "light").png", dark: dark) }
     }
+    d.settings.search("on save")
+    snap(d.settings.window!, "settings-search-dark.png", dark: true)
+    d.settings.search("")
     if gotDiag, let doc = d.editor.current {
         let ns = doc.ns
         func at(_ s: String, _ extra: Int = 0) -> Int? {

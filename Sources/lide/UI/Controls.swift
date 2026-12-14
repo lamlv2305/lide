@@ -32,8 +32,9 @@ final class Toggle: ShadControl {
     override var intrinsicContentSize: NSSize { NSSize(width: 36, height: 20) }
     override func draw(_ dirty: NSRect) {
         let p = pal
-        (isOn ? p.text : p.border).setFill()
-        NSBezierPath(roundedRect: bounds, xRadius: 10, yRadius: 10).fill()
+        let track = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 9.5, yRadius: 9.5)
+        (isOn ? p.text : p.border).setFill(); track.fill()
+        if !isOn { p.placeholder.withAlphaComponent(0.5).setStroke(); track.stroke() } // off stays visible on a dark card
         (isOn ? p.bg : (p.dark ? p.muted : p.bg)).setFill()
         NSBezierPath(ovalIn: NSRect(x: isOn ? bounds.width - 18 : 2, y: 2, width: 16, height: 16)).fill()
     }

@@ -1398,6 +1398,7 @@ func editorUISelfTest() {
     sessionSelfTest()
     homeSelfTest()
     treeActionsSelfTest()
+    settingsSelfTest()
     lspFeaturesSelfTest()
     selectionSelfTest()
     replaceInFilesSelfTest()

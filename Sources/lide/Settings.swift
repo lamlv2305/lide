@@ -43,6 +43,8 @@ final class SettingsWindow: NSObject, NSTableViewDataSource, NSTableViewDelegate
     var onOpenThemes: () -> Void = {}
     private(set) var window: NSWindow?
     private let sidebar = NSTableView()
+    let searchField = NSSearchField()
+    private(set) var query = "" // non-empty: the page lists matching rows from every section
     private let page = NSStackView()
     private(set) var section = Section.editor
     private var checking = false
@@ -90,6 +92,11 @@ final class SettingsWindow: NSObject, NSTableViewDataSource, NSTableViewDelegate
         let side = NSScrollView()
         side.documentView = sidebar
         side.drawsBackground = false
+        searchField.placeholderString = "Search settings"
+        searchField.target = self
+        searchField.action = #selector(searchChanged)
+        searchField.sendsSearchStringImmediately = true
+        searchField.controlSize = .large
 
         page.orientation = .vertical
         page.alignment = .leading
@@ -107,9 +114,11 @@ final class SettingsWindow: NSObject, NSTableViewDataSource, NSTableViewDelegate
 
         let content = SettingsBackground()
         content.sidebarWidth = Self.sidebarWidth
-        for v in [side, scroll] { v.translatesAutoresizingMaskIntoConstraints = false; content.addSubview(v) }
+        for v in [searchField, side, scroll] { v.translatesAutoresizingMaskIntoConstraints = false; content.addSubview(v) }
         NSLayoutConstraint.activate([
-            side.topAnchor.constraint(equalTo: content.topAnchor, constant: 48), side.bottomAnchor.constraint(equalTo: content.bottomAnchor),
+            searchField.topAnchor.constraint(equalTo: content.topAnchor, constant: 44),
+            searchField.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 14), searchField.widthAnchor.constraint(equalToConstant: Self.sidebarWidth - 28),
+            side.topAnchor.constraint(equalTo: searchField.bottomAnchor, constant: 10), side.bottomAnchor.constraint(equalTo: content.bottomAnchor),
             side.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 10), side.widthAnchor.constraint(equalToConstant: Self.sidebarWidth - 20),
             scroll.topAnchor.constraint(equalTo: content.topAnchor), scroll.bottomAnchor.constraint(equalTo: content.bottomAnchor),
             scroll.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: Self.sidebarWidth + 1), scroll.trailingAnchor.constraint(equalTo: content.trailingAnchor),
@@ -155,7 +164,23 @@ final class SettingsWindow: NSObject, NSTableViewDataSource, NSTableViewDelegate
     func tableViewSelectionDidChange(_ n: Notification) {
         guard let s = Section(rawValue: sidebar.selectedRow) else { return }
         section = s
+        if !query.isEmpty { query = ""; searchField.stringValue = "" } // picking a section ends the search
         render()
+    }
+
+    @objc private func searchChanged() {
+        query = searchField.stringValue.trimmingCharacters(in: .whitespaces)
+        if query.isEmpty { sidebar.selectRowIndexes([section.rawValue], byExtendingSelection: false) } else { sidebar.deselectAll(nil) }
+        render()
+    }
+
+    /// Search for this text (tests).
+    func search(_ q: String) { searchField.stringValue = q; searchChanged() }
+
+    /// A row matches when its title or note holds every word of the query.
+    private func matches(_ row: NSView) -> Bool {
+        let text = row.identifier?.rawValue.lowercased() ?? ""
+        return query.lowercased().split(separator: " ").allSatisfy { text.contains($0) }
     }
 
     // MARK: pages
@@ -169,27 +194,33 @@ final class SettingsWindow: NSObject, NSTableViewDataSource, NSTableViewDelegate
     }
 
     private func render() {
+        if !query.isEmpty { return renderSearch() }
         let sub = Self.label(subtitle, 14, .regular, Style.dyn { $0.muted })
         sub.lineBreakMode = .byWordWrapping
         sub.maximumNumberOfLines = 0
         sub.preferredMaxLayoutWidth = 460
         var views: [NSView] = [Self.label(section.title, 22, .semibold, Style.dyn { $0.text }), sub]
-        switch section {
-        case .editor: views += editorRows()
-        case .appearance:
-            let icons = segmented(IconTheme.allCases.map(\.rawValue), IconTheme.allCases.firstIndex(of: Icons.theme) ?? 0, #selector(iconsChanged))
-            let folder = OutlineButton("Open Themes Folder", target: self, action: #selector(openThemes))
-            let files = Themes.fileErrors.isEmpty
-                ? "Zed (.json), Base16 (.yaml) or Helix (.toml) files in ~/.config/lide/themes show in the lists above."
-                : "Not used: " + Themes.fileErrors.prefix(10).joined(separator: "\n") + (Themes.fileErrors.count > 10 ? "\nand \(Themes.fileErrors.count - 10) more" : "")
-            views += group("Theme", [
-                row("Dark theme", "Colors when macOS is dark.", themePopUp(dark: true)),
-                row("Light theme", "Colors when macOS is light.", themePopUp(dark: false)),
-                row("Theme files", files, folder, error: !Themes.fileErrors.isEmpty),
-            ])
-            views += group("Files", [row("File icons", "Icon set in the file tree.", icons)])
-        case .servers: views += serverRows()
+        views += groups(section).flatMap { group($0.0, $0.1) }
+        if section == .servers { views.append(NSStackView(views: [OutlineButton("Check Again", target: self, action: #selector(recheck)), NSView()])) }
+        show(views)
+    }
+
+    /// Matching rows from every section, under "Section › Group" headings.
+    private func renderSearch() {
+        var views: [NSView] = [Self.label("Search", 22, .semibold, Style.dyn { $0.text })]
+        var found: [NSView] = []
+        for s in Section.allCases {
+            for (h, rows) in groups(s) {
+                let hit = rows.filter(matches)
+                if !hit.isEmpty { found += group(s.title + " › " + h, hit) }
+            }
         }
+        let n = found.filter { $0 is SettingsCard }.reduce(0) { $0 + (($1 as? SettingsCard)?.rowCount ?? 0) }
+        views.append(Self.label(n == 0 ? "No settings match “\(query)”." : "\(n) setting\(n == 1 ? "" : "s") match “\(query)”.", 14, .regular, Style.dyn { $0.muted }))
+        show(views + found)
+    }
+
+    private func show(_ views: [NSView]) {
         page.setViews(views, in: .top)
         page.setCustomSpacing(4, after: views[0])
         page.setCustomSpacing(16, after: views[1])
@@ -214,7 +245,29 @@ final class SettingsWindow: NSObject, NSTableViewDataSource, NSTableViewDelegate
         return [spacer, h, card]
     }
 
-    private func editorRows() -> [NSView] {
+    /// A section's groups: heading and rows.
+    private func groups(_ s: Section) -> [(String, [NSView])] {
+        switch s {
+        case .editor: return editorGroups()
+        case .appearance:
+            let icons = segmented(IconTheme.allCases.map(\.rawValue), IconTheme.allCases.firstIndex(of: Icons.theme) ?? 0, #selector(iconsChanged))
+            let folder = OutlineButton("Open Themes Folder", target: self, action: #selector(openThemes))
+            let files = Themes.fileErrors.isEmpty
+                ? "Zed (.json), Base16 (.yaml) or Helix (.toml) files in ~/.config/lide/themes show in the lists above."
+                : "Not used: " + Themes.fileErrors.prefix(10).joined(separator: "\n") + (Themes.fileErrors.count > 10 ? "\nand \(Themes.fileErrors.count - 10) more" : "")
+            return [
+                ("Theme", [
+                    row("Dark theme", "Colors when macOS is dark.", themePopUp(dark: true)),
+                    row("Light theme", "Colors when macOS is light.", themePopUp(dark: false)),
+                    row("Theme files", files, folder, error: !Themes.fileErrors.isEmpty),
+                ]),
+                ("Files", [row("File icons", "Icon set in the file tree.", icons)]),
+            ]
+        case .servers: return serverGroups()
+        }
+    }
+
+    private func editorGroups() -> [(String, [NSView])] {
         let font = Prefs.font, family = font.familyName ?? font.fontName
         let families = SelectButton()
         families.addItems(withTitles: monoFamilies.contains(family) ? monoFamilies : [family] + monoFamilies)
@@ -234,26 +287,26 @@ final class SettingsWindow: NSObject, NSTableViewDataSource, NSTableViewDelegate
 
         func toggle(_ on: Bool, _ action: Selector) -> Toggle { Toggle(on, target: self, action: action) }
 
-        return group("Font", [
+        return [("Font", [
             row("Font family", "Monospaced fonts installed on this Mac.", families),
             row("Font size", "Also View → Bigger / Smaller (⌘= / ⌘-).", sizeBox),
             row("Line height", "Space between lines, as a multiple of the font size.", heights),
-        ]) + group("Indentation", [
+        ]), ("Indentation", [
             row("Tab size", "Width of a tab, and the indent step when a file shows none.", tabs),
             row("Insert spaces", "Tab inserts spaces, unless the file is indented with tabs.", toggle(Prefs.insertSpaces, #selector(spacesChanged))),
             row("Detect indentation", "Guess tabs or spaces and the step from the file.", toggle(Prefs.detectIndentation, #selector(detectChanged))),
             row("Indent guides", "Thin lines at each indent level.", toggle(Prefs.indentGuides, #selector(guidesChanged))),
-        ]) + group("Editing", [
+        ]), ("Editing", [
             row("Word wrap", "Wrap long lines at the window edge instead of scrolling sideways.", toggle(Prefs.wordWrap, #selector(wrapChanged))),
             row("Auto close brackets", "Typing ( [ { or a quote adds the closing one.", toggle(Prefs.autoClosePairs, #selector(pairsChanged))),
-        ]) + group("On save", [
+        ]), ("On save", [
             row("Format on save", "Ask the language server to format the file when you save.", toggle(Prefs.formatOnSave, #selector(formatChanged))),
             row("Trim trailing whitespace", "On save, remove spaces and tabs at line ends (not in Markdown).", toggle(Prefs.trimTrailingWhitespace, #selector(trimChanged))),
             row("Insert final newline", "On save, end the file with a line break.", toggle(Prefs.insertFinalNewline, #selector(finalNewlineChanged))),
-        ])
+        ])]
     }
 
-    private func serverRows() -> [NSView] {
+    private func serverGroups() -> [(String, [NSView])] {
         var list: [NSView] = []
         for (i, s) in knownServers.enumerated() {
             let exe = checking ? nil : LSPHub.shared.find(s.cmd)
@@ -280,11 +333,10 @@ final class SettingsWindow: NSObject, NSTableViewDataSource, NSTableViewDelegate
             let what = (s.name ?? s.languageId) + " (" + s.extensions.map { "." + $0.trimmingCharacters(in: CharacterSet(charactersIn: ".")) }.joined(separator: " ") + ")"
             list.append(row(s.command, "\(what) · " + (checking ? "checking…" : exe ?? "not found"), nil, icon: icon))
         }
-        let again = OutlineButton("Check Again", target: self, action: #selector(recheck))
         let edit = OutlineButton("Edit servers.json", target: self, action: #selector(editServers))
         let custom = row("servers.json", UserServers.error.map { "Not used: \($0)." }
             ?? "Add servers for other file types (Protobuf, Kotlin…) or replace a built-in one in ~/.config/lide/servers.json.", edit, error: UserServers.error != nil)
-        return group("Installed", list) + group("Custom", [custom]) + [NSStackView(views: [again, NSView()])]
+        return [("Installed", list), ("Custom", [custom])]
     }
 
     private func row(_ title: String, _ note: String, _ control: NSView?, icon: NSView? = nil, extra: [NSView] = [], error: Bool = false) -> NSView {
@@ -306,6 +358,7 @@ final class SettingsWindow: NSObject, NSTableViewDataSource, NSTableViewDelegate
         r.distribution = .fill
         r.alignment = .centerY
         r.spacing = 24
+        r.identifier = NSUserInterfaceItemIdentifier(title + "\n" + note) // for the search
         return r
     }
 
@@ -324,10 +377,10 @@ final class SettingsWindow: NSObject, NSTableViewDataSource, NSTableViewDelegate
 
     // MARK: actions
 
+    /// The control already shows the new value: the page is not rebuilt, so it keeps focus.
     private func apply(_ change: () -> Void) {
         change()
         onChange()
-        render()
     }
 
     @objc private func familyChanged(_ p: NSPopUpButton) {
@@ -350,7 +403,6 @@ final class SettingsWindow: NSObject, NSTableViewDataSource, NSTableViewDelegate
         guard let n = p.titleOfSelectedItem else { return }
         if p.tag == 1 { Themes.dark = n } else { Themes.light = n }
         onThemeChange()
-        render()
     }
     @objc private func iconsChanged(_ c: Segments) { apply { Icons.theme = IconTheme.allCases[c.selected] } }
 
@@ -370,7 +422,7 @@ final class SettingsWindow: NSObject, NSTableViewDataSource, NSTableViewDelegate
     @objc private func openThemes() { onOpenThemes() }
 
     /// servers.json or the theme files changed.
-    func refresh() { if window != nil && (section == .servers || section == .appearance) { render() } }
+    func refresh() { if window != nil && (section == .servers || section == .appearance || !query.isEmpty) { render() } }
 
     @objc private func copyInstall(_ b: NSButton) {
         NSPasteboard.general.clearContents()
@@ -380,7 +432,9 @@ final class SettingsWindow: NSObject, NSTableViewDataSource, NSTableViewDelegate
 
 /// shadcn-style card: rounded, 1px border, rows split by thin lines, theme colors.
 final class SettingsCard: StyledView {
+    let rowCount: Int
     init(_ rows: [NSView]) {
+        rowCount = rows.count
         super.init(frame: .zero)
         wantsLayer = true
         layer?.cornerRadius = 8
@@ -435,4 +489,43 @@ final class FlippedView: NSView { override var isFlipped: Bool { true } }
 
 extension NSLayoutConstraint {
     func withPriority(_ p: NSLayoutConstraint.Priority) -> NSLayoutConstraint { priority = p; return self }
+}
+
+func settingsSelfTest() {
+    let s = SettingsWindow()
+    let w = s.prepare(.editor)
+    func all(_ v: NSView) -> [NSView] { [v] + v.subviews.flatMap(all) }
+    func row(_ title: String) -> NSView? { all(w.contentView!).first { $0.identifier?.rawValue.hasPrefix(title + "\n") == true } }
+    func control<T: NSView>(_ title: String, _ t: T.Type) -> T? { row(title).flatMap { all($0).compactMap { $0 as? T }.first } }
+
+    // each control changes its setting, and stays on the page (focus is kept)
+    guard let wrap = control("Word wrap", Toggle.self) else { preconditionFailure("word wrap switch") }
+    let was = Prefs.wordWrap
+    _ = wrap.accessibilityPerformPress()
+    precondition(Prefs.wordWrap == !was && wrap.isOn == !was && wrap.window === w, "switch sets the pref, page not rebuilt")
+    _ = wrap.accessibilityPerformPress()
+    precondition(Prefs.wordWrap == was, "switch back")
+    guard let size = control("Font size", NumberStepper.self) else { preconditionFailure("font size box") }
+    let pt = Int(Prefs.font.pointSize)
+    _ = size.accessibilityPerformIncrement()
+    precondition(Int(Prefs.font.pointSize) == min(pt + 1, 40) && size.window === w, "number box sets the size")
+    _ = size.accessibilityPerformDecrement()
+    precondition(Int(Prefs.font.pointSize) == pt, "and back")
+    guard let tabs = control("Tab size", Segments.self) else { preconditionFailure("tab size segments") }
+    let tab = Prefs.tabSize
+    tabs.selected = 0; tabs.fire()
+    precondition(Prefs.tabSize == 2, "segments set the tab size")
+    Prefs.tabSize = tab
+
+    // search: rows from every section; none; cleared goes back to the section
+    s.search("wrap")
+    precondition(row("Word wrap") != nil && row("Font size") == nil, "search lists matching rows only")
+    s.search("dark theme")
+    precondition(row("Dark theme") != nil && row("Light theme") == nil, "search reaches other sections, every word must match")
+    s.search("zzzz")
+    precondition(all(w.contentView!).compactMap { $0 as? SettingsCard }.isEmpty, "no match: no cards")
+    s.search("")
+    precondition(s.section == .editor && row("Font size") != nil, "cleared: back to the section")
+    w.close()
+    print("settings selftest ok")
 }
