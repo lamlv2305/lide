@@ -555,7 +555,8 @@ extension EditorArea {
 
     /// Fresh server process for every open doc that uses cmd.
     func restartServer(_ cmd: String) {
-        let users = docs.filter { $0.server?.cmd == cmd }
+        let running = LSPHub.shared.client(cmd)
+        let users = docs.filter { $0.server?.cmd == cmd || (running != nil && $0.lsp === running) }
         LSPHub.shared.restart(cmd, files: users.map(\.url))
         for d in users {
             d.lsp = nil

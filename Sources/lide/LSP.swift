@@ -53,7 +53,7 @@ final class LSPHub {
     /// .restricted when the doc has a server but its folder (or the workspace) is not trusted; else the server's status.
     /// (A separate type: adding a case to LSPStatus would break the exhaustive switch in EditorUI.statusInfo.)
     func status(for d: Doc) -> LSPDocStatus? {
-        guard let cmd = d.server?.cmd else { return nil }
+        guard let cmd = clients.first(where: { d.lsp != nil && $0.value === d.lsp })?.key ?? d.server?.cmd else { return nil } // running one first: the pick can change
         guard allowed(d.url) else { return .restricted }
         return statuses[cmd].map { .server($0) }
     }
@@ -82,7 +82,9 @@ final class LSPHub {
 
     /// Full path of a server binary on the sanitized PATH; nil if missing or PATH isn't known yet.
     func find(_ cmd: String) -> String? {
-        if let p = ServerPaths.get(cmd), ServerPaths.problem(p, root: root) == nil { return p } // picked by hand in Settings
+        if let p = ServerPaths.get(cmd), ServerPaths.problem(p, root: root) == nil { // picked by hand in Settings
+            return URL(fileURLWithPath: p).resolvingSymlinksInPath().path // run the file that was checked, not a link that can change
+        }
         if cmd.contains("/") { // a full path from servers.json
             let p = (cmd as NSString).expandingTildeInPath
             return FileManager.default.isExecutableFile(atPath: p) ? p : nil
@@ -140,7 +142,7 @@ final class LSPHub {
 
     /// server/langId override what the Doc's Lang says (for files Lang does not know yet).
     func attach(_ d: Doc, server: (cmd: String, args: [String])? = nil, langId: String? = nil) {
-        guard let server = server ?? d.server, let root else { return }
+        guard server ?? d.server != nil, root != nil else { return }
         guard allowed(d.url) else {
             d.lsp = nil
             restricted.removeAll { $0.doc == nil || $0.doc === d }
@@ -148,6 +150,7 @@ final class LSPHub {
             return
         }
         guard let path else { waiting.append { [weak self, weak d] in if let d { self?.attach(d, server: server, langId: langId) } }; return }
+        guard let server = server ?? d.server, let root else { return } // after PATH is known: d.server picks the first installed candidate
         let clean = sanitizePath(path, root: root)
         var client = clients[server.cmd]
         if client == nil {

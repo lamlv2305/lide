@@ -83,7 +83,7 @@ enum Highlighter {
     /// Basic colors for languages without a grammar: numbers, keywords, then comments and strings on top (one pass, so a quote in a comment stays a comment).
     private static func basic(_ words: String, line: String, block: Bool = true, singleQuote: Bool = false, extra: [Rule] = []) -> [Rule] {
         let kw = words.split(separator: " ").map { NSRegularExpression.escapedPattern(for: String($0)) }.joined(separator: "|")
-        let comment = NSRegularExpression.escapedPattern(for: line) + "[^\\n]*" + (block ? #"|/\*[\s\S]*?\*/"# : "")
+        let comment = line + "[^\\n]*" + (block ? #"|/\*[\s\S]*?(?:\*/|\z)"# : "") // line: a regex; an unclosed /* runs to the end (no rescan per /*)
         let str = #""(?:\\.|[^"\\\n])*""# + (singleQuote ? #"|'(?:\\.|[^'\\\n])*'"# : "")
         return [num, Rule(#"\b(?:"# + kw + #")\b"#, Theme.keyword)] + extra + [Rule("(" + comment + ")|(" + str + ")", Theme.comment, Theme.string)]
     }
@@ -99,7 +99,7 @@ enum Highlighter {
     static let lua = basic("and break do else elseif end false for function goto if in local nil not or repeat return then true until while", line: "--", block: false, singleQuote: true)
     static let ruby = basic("alias and begin break case class def defined? do else elsif end ensure false for if in module next nil not or redo rescue retry return self super then true undef unless until when while yield require attr_accessor attr_reader", line: "#", block: false, singleQuote: true)
     static let zig = basic("const var fn pub return if else while for switch break continue struct enum union error try catch defer errdefer comptime inline export extern test null undefined true false and or orelse unreachable usingnamespace anytype type", line: "//", block: false)
-    static let bash = basic("if then else elif fi case esac for while until do done in function return local export readonly declare exit set unset shift source", line: "#", block: false, singleQuote: true,
+    static let bash = basic("if then else elif fi case esac for while until do done in function return local export readonly declare exit set unset shift source", line: #"(?<![^\s;|&(])#"#, block: false, singleQuote: true,
                             extra: [Rule(#"\$\{[^}\n]*\}|\$\w+"#, Theme.variable)])
 
     static func spans(_ s: String, _ lang: Lang) -> [(NSRange, NSColor)] {
@@ -230,6 +230,8 @@ func selfTest() {
     let py = "x = '#a' # c if\n"
     precondition(color(py, .python, at: "'#a'") == Theme.string && color(py, .python, at: "# c") == Theme.comment, "python # in a string, comment")
     precondition(color("echo \"$HOME\" $PATH\n", .bash, at: "$PATH") == Theme.variable, "bash variable")
+    precondition(color("n=${#a[@]} # c\n", .bash, at: "a[@]") != Theme.comment && color("n=${#a[@]} # c\n", .bash, at: "# c") == Theme.comment, "bash: # in ${#a} is not a comment")
+    precondition(color("int x; /* open\nint y;\n", .c, at: "int y") == Theme.comment, "c: unclosed /* runs to the end")
     precondition(color("uint256 x; // a\n", .solidity, at: "uint256") == Theme.type, "solidity uint type")
     // indentation
     let tabs = "func f() {\n\tif x {\n\t\ty()\n\n\t}\n}\n" as NSString

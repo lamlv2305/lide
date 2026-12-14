@@ -23,6 +23,7 @@ final class SettingsWindow: NSObject, NSTableViewDataSource, NSTableViewDelegate
     }
 
     var onFound: () -> Void = {}
+    var onServerChange: (String) -> Void = { _ in } // a server was picked or reset: restart it for its open files
     var onChange: () -> Void = {} // an editor or appearance setting changed
     var onThemeChange: () -> Void = {} // a theme pick changed: colors only, no font work
     var onEditServers: () -> Void = {}
@@ -454,20 +455,22 @@ final class SettingsWindow: NSObject, NSTableViewDataSource, NSTableViewDelegate
             guard let self, let path else { return }
             if let why = ServerPaths.problem(path, root: LSPHub.shared.root) {
                 let a = NSAlert()
-                a.messageText = "Can't use this file for (cmd)"
+                a.messageText = "Can't use this file for \(cmd)"
                 a.informativeText = why
                 if let w = self.window { a.beginSheetModal(for: w) } else { a.runModal() }
                 return
             }
             ServerPaths.set(cmd, path)
             self.render()
-            self.onFound() // open files of that language start the server
+            self.onServerChange(cmd)
         }
     }
 
     @objc private func resetServer(_ b: NSButton) {
-        ServerPaths.set(LanguagePack.allServers[b.tag].spec.cmd, nil)
+        let cmd = LanguagePack.allServers[b.tag].spec.cmd
+        ServerPaths.set(cmd, nil)
         render()
+        onServerChange(cmd)
     }
 }
 

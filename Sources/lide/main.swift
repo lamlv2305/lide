@@ -147,6 +147,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         settings.onFound = { [weak self] in // servers installed since launch
             self?.editor.docs.filter { $0.lsp == nil && !$0.large && $0.readOnlyReason == nil }.forEach { LSPHub.shared.attach($0) }
         }
+        settings.onServerChange = { [weak self] cmd in self?.editor.restartServer(cmd) }
         search.onReplace = { [weak self] q, files, truncated in self?.askReplace(q, files, truncated: truncated) }
         search.onPick = { [weak self] url, hit in
             guard let self else { return }
