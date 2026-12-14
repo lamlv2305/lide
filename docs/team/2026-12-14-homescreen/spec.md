@@ -1,6 +1,6 @@
 # Home screen
 
-Status: DRAFT (waiting for human approval)
+Status: APPROVED by human 2026-12-14
 Size: S/M (startup + one new view). Not a risk area. Built after themes phase 1 merges (both touch main.swift).
 
 ## Why
