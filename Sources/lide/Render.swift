@@ -100,8 +100,20 @@ func renderMain(args: [String]) -> Never {
     spin(0.2)
     shot("commands-editor-dark.png", dark: true)
     d.palettes.hide()
+    if let doc = d.editor.current { // a second, unsaved tab, a selected tree row, a narrow window
+        let other = root.appendingPathComponent("README.md")
+        if FileManager.default.fileExists(atPath: other.path) { d.editor.open(other); d.editor.show(doc) }
+        doc.textView.insertText("", replacementRange: NSRange(location: 0, length: 0)); doc.dirty = true; d.editor.updateTabs()
+        d.tree.outline.selectRowIndexes([2], byExtendingSelection: false)
+        d.window.setFrame(NSRect(x: 0, y: 0, width: 760, height: 500), display: false)
+        spin(0.5)
+        shot("states-dark.png", dark: true)
+        shot("states-light.png", dark: false)
+        d.window.setFrame(NSRect(x: 0, y: 0, width: 1200, height: 800), display: false)
+    }
     for (s, name) in [(SettingsWindow.Section.editor, "editor"), (.appearance, "appearance"), (.servers, "servers")] {
         let w = d.settings.prepare(s)
+        w.setContentSize(NSSize(width: 820, height: 1100)) // the whole page, not only the first screen
         for dark in name == "appearance" ? [true, false] : [true] { snap(w, "settings-\(name)-\(dark ? "dark" : "light").png", dark: dark) }
     }
     if gotDiag, let doc = d.editor.current {

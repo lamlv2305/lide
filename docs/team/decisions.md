@@ -67,3 +67,8 @@
 - Rejected: VS Code format, deps, YAML anchors/aliases, multi-line TOML strings.
 - Risks accepted: loading runs on main (worst case ~100 x 1 MB, seconds; normal folders are tiny). Tests leave empty prefs plists in ~/Library/Preferences (all suites, pre-existing).
 - Decided (human, 2026-12-14: keep both as is): a file theme whose name equals a built-in is skipped with an error (Zed's own one.json loads nothing, gruvbox.json loses 2). Helix `inherits` to another Helix file stays ignored per spec: 48 of 218 upstream Helix themes fail ("no colors found") and some light variants (catppuccin_latte, tokyonight_day) come out as dark copies of their built-in parent.
+
+## 2026-12-14 UI polish (branch feat/ui-polish, on feat/themes)
+- Human chose: VS Code layout for the whole window; title bar shows "file — ~/path" centered; folder menu = Reveal in Finder, Find in Folder, New File/Folder, Rename, Move to Trash, Open in Terminal (no Copy Path); Settings as shadcn-style cards.
+- Chosen: window buttons centered by an empty unified-compact toolbar (bar stays 38px, not VS Code's 35, so AppKit centers them; no hand-moved buttons); VS Code metrics from microsoft/vscode CSS: tabs 35 with an accent line on the active tab, view title 35, section header 22, list rows 22, status bar 22; colors stay the theme's Pal (no new fields, no blue status bar); Settings cards in the editor bg on the panel color, native controls; tree file actions refuse when an affected file has unsaved changes; Move to Trash has no confirm (recoverable, like Finder's ⌘⌫); tests use promptSink/trashSink, never the real Trash.
+- Not done: activity bar, status bar items restyle, inline rename in the tree.
