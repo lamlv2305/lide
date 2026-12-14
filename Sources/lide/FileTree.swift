@@ -191,27 +191,30 @@ final class FileTree: NSObject, NSOutlineViewDataSource, NSOutlineViewDelegate, 
     }
 }
 
-/// The left pane, like VS Code's: an "EXPLORER" title (35px), the folder name as a section header (22px), then the tree.
+/// The left pane: the folder name as a section header (22px, a click folds the tree), then the tree. No "EXPLORER" title: the activity bar says it.
 final class ExplorerPane: StyledView {
-    static let titleH: CGFloat = 35, sectionH: CGFloat = 22
+    static let sectionH: CGFloat = 22
     var project = "" { didSet { needsDisplay = true } }
+    var folded = false { didSet { content?.isHidden = folded; needsDisplay = true } }
     private var content: NSView?
 
     func add(_ v: NSView) { content = v; addSubview(v); needsLayout = true }
 
     override func layout() {
         super.layout()
-        let top = Self.titleH + Self.sectionH
+        let top = Self.sectionH
         content?.frame = NSRect(x: 0, y: top, width: bounds.width, height: max(bounds.height - top, 0))
+    }
+
+    override func mouseDown(with e: NSEvent) {
+        if convert(e.locationInWindow, from: nil).y < Self.sectionH { folded.toggle() } else { super.mouseDown(with: e) }
     }
 
     override func draw(_ dirty: NSRect) {
         let p = pal
         p.panel.setFill(); bounds.fill()
-        let caps = NSFont.systemFont(ofSize: 11, weight: .regular)
-        Style.text("EXPLORER", x: 20, midY: Self.titleH / 2, font: caps, color: p.muted)
-        let mid = Self.titleH + Self.sectionH / 2
-        Style.symbol("chevron.down", 9, p.text, weight: .semibold)?.draw(in: NSRect(x: 6, y: mid - 6, width: 12, height: 12))
+        let mid = Self.sectionH / 2
+        Style.symbol(folded ? "chevron.right" : "chevron.down", 9, p.text, weight: .semibold)?.draw(in: NSRect(x: 6, y: mid - 6, width: 12, height: 12))
         Style.text(project.uppercased(), x: 20, midY: mid, font: .systemFont(ofSize: 11, weight: .bold), color: p.text, maxW: max(bounds.width - 28, 0))
     }
 }
