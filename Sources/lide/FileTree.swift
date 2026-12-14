@@ -193,7 +193,14 @@ final class FileTree: NSObject, NSOutlineViewDataSource, NSOutlineViewDelegate, 
             if n.url.standardizedFileURL.path == p { return n }
             return n.children.lazy.compactMap(find).first
         }
-        guard let n = roots.lazy.compactMap(find).first, n.loaded, !n.loading else { return }
+        let found = roots.compactMap(find) // a nested open folder is also its own top row: refresh each
+        if found.count > 1 { found.dropFirst().forEach { reloadNode($0) } }
+        guard let n = found.first else { return }
+        reloadNode(n)
+    }
+
+    private func reloadNode(_ n: Node) {
+        guard n.loaded, !n.loading else { return }
         n.loading = true
         DispatchQueue.global(qos: .userInitiated).async {
             let fresh = Node.load(n.url)

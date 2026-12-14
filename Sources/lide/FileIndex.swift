@@ -151,6 +151,8 @@ func searchSelfTest() {
     // several open folders: shown paths start with the folder's name (unique), and map back to the file
     let two = Folders([URL(fileURLWithPath: "/w/app"), URL(fileURLWithPath: "/x/app"), URL(fileURLWithPath: "/w/app/inner")])
     precondition(two.labels == ["app", "app (2)", "inner"], "unique labels: \(two.labels)")
+    let clash = Folders([URL(fileURLWithPath: "/w/app"), URL(fileURLWithPath: "/x/app"), URL(fileURLWithPath: "/y/app (2)")])
+    precondition(Set(clash.labels).count == 3 && clash.url(clash.rel("/y/app (2)/f.go"))?.path == "/y/app (2)/f.go", "a folder named like a label still maps back: \(clash.labels)")
     precondition(two.rel("/x/app/main.go") == "app (2)/main.go" && two.rel("/w/app/inner/a.go") == "inner/a.go", "deepest folder names the path")
     precondition(two.url("app (2)/main.go")?.path == "/x/app/main.go" && two.url("app/main.go")?.path == "/w/app/main.go", "back to the file")
     let one = Folders([URL(fileURLWithPath: "/w/app")])

@@ -15,7 +15,13 @@ final class LSPHub {
     }
     private static func key(_ cmd: String, _ root: URL) -> String { cmd + "\u{0}" + root.path }
     private static func cmd(ofKey k: String) -> String { String(k.split(separator: "\u{0}", maxSplits: 1).first ?? "") }
-    private func clients(of cmd: String) -> [LSPClient] { clients.filter { Self.cmd(ofKey: $0.key) == cmd }.map(\.value) }
+    /// Every folder's server for cmd, in folder order.
+    func clients(of cmd: String) -> [LSPClient] {
+        let inOrder = roots.compactMap { clients[Self.key(cmd, $0)] }
+        return inOrder + clients.filter { e in Self.cmd(ofKey: e.key) == cmd && !inOrder.contains { $0 === e.value } }.map(\.value)
+    }
+    /// The server for cmd in the folder that holds url (the first folder for a file in none).
+    func client(_ cmd: String, for url: URL) -> LSPClient? { (folder(for: url) ?? root).flatMap { clients[Self.key(cmd, $0)] } }
     var onTokens: (Doc) -> Void = { _ in }
     var onDiagnostics: (URL, [LSPDiagnostic]) -> Void = { _, _ in }
     var onStatus: (String, LSPStatus) -> Void = { _, _ in } // server command, new status
@@ -26,7 +32,7 @@ final class LSPHub {
         if let p = prefer, p.status == .ready { return p }
         return clients.values.first { $0.status == .ready }
     }
-    private(set) var statuses: [String: LSPStatus] = [:]
+    private(set) var statuses: [String: LSPStatus] = [:] // ponytail: per command, not per folder; status(for:) reads the doc's own server first
     private(set) var diagnostics: [URL: [LSPDiagnostic]] = [:]
     private var clients: [String: LSPClient] = [:]
     private var path: [String]? { didSet { searchDirs = nil } } // as found, before sanitizePath
@@ -108,11 +114,12 @@ final class LSPHub {
     }
 
     /// Binary of the running server for cmd, nil when none was started.
-    /// ponytail: with one server per folder these answer for the first one; the status bar shows one status per command
-    func exe(for cmd: String) -> String? { clients(of: cmd).first?.exe }
+    /// With url: that file's folder's server; without: the first folder's.
+    func exe(for cmd: String, at url: URL? = nil) -> String? { pick(cmd, url)?.exe }
     func client(_ cmd: String) -> LSPClient? { clients(of: cmd).first }
-    func version(for cmd: String) -> String? { clients(of: cmd).first?.version }
-    func failure(for cmd: String) -> String? { clients(of: cmd).first?.failure }
+    func version(for cmd: String, at url: URL? = nil) -> String? { pick(cmd, url)?.version }
+    func failure(for cmd: String, at url: URL? = nil) -> String? { pick(cmd, url)?.failure }
+    private func pick(_ cmd: String, _ url: URL?) -> LSPClient? { url.map { client(cmd, for: $0) } ?? clients(of: cmd).first }
 
     /// typescript-language-server needs a TypeScript. A project without one (here or in a parent folder)
     /// gets the global install that sits next to the server's own, like VS Code falls back to its bundled one.

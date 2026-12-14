@@ -64,6 +64,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     let tree = FileTree()
     let editor = EditorArea()
     let git = GitWorkspace()
+    private var gitChangeQueued = false // one repaint for N folders' git answers
     let search = SearchPanel()
     let settings = SettingsWindow()
     let rootView = RootView()
@@ -185,9 +186,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         NotificationCenter.default.addObserver(forName: LSPHub.trustDidChange, object: nil, queue: .main) { [weak self] _ in self?.editor.emitStatus(); self?.git.refresh() } // git may now be allowed to run
         setupEditorCommands()
         git.onChange = { [weak self] in
-            self?.tree.refresh(); self?.editor.updateTabs(); self?.editor.reloadBases()
-            self?.rootView.status.branch = self?.git.branch(for: self?.editor.current?.url) ?? ""
-            self?.rootView.activity.gitCount = self?.git.changed.count ?? 0
+            guard let self, !self.gitChangeQueued else { return }
+            self.gitChangeQueued = true
+            DispatchQueue.main.async { [weak self] in // each folder answers on its own: coalesce
+                guard let self else { return }
+                self.gitChangeQueued = false
+                self.tree.refresh(); self.editor.updateTabs(); self.editor.reloadBases()
+                self.rootView.status.branch = self.git.branch(for: self.editor.current?.url)
+                self.rootView.activity.gitCount = self.git.changed.count
+            }
         }
     }
 
@@ -419,18 +426,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         LSPHub.shared.reset(roots: all) // once, for every folder
         reattachAll()
         if editor.docs.isEmpty { restoreSession(url) } // its tabs attach as they load
+        followActiveFolder()
     }
 
     /// The open folders, the first one first (search, git and the session belong to it for now).
     var workspace: [URL] { tree.roots.map(\.url) }
 
     /// Add a folder to this window. It gets its own trust; every server restarts (none may keep a PATH that holds it).
-    func addFolder(_ url: URL) {
-        let u = url.standardizedFileURL
-        guard !workspace.contains(where: { $0.standardizedFileURL.path == u.path }) else { return }
-        if workspace.isEmpty { openRoot(u); return }
-        tree.addRoot(u)
-        foldersChanged()
+    func addFolder(_ url: URL) { addFolders([url]) }
+
+    /// Several at once: one server restart for all of them.
+    func addFolders(_ urls: [URL]) {
+        var added = false
+        for url in urls {
+            let u = url.standardizedFileURL
+            guard !workspace.contains(where: { $0.standardizedFileURL.path == u.path }) else { continue }
+            if workspace.isEmpty { openRoot(u, folders: []); continue }
+            tree.addRoot(u)
+            added = true
+        }
+        if added { foldersChanged() }
     }
 
     /// Take a folder out of this window (its files stay open). The first one out: the next becomes first. The last one stays.
@@ -462,6 +477,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         LSPHub.shared.reset(roots: workspace)
         reattachAll()
         saveSession()
+        followActiveFolder()
         editor.emitStatus()
     }
 
@@ -480,7 +496,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         panel.allowsMultipleSelection = true
         panel.prompt = "Add"
         panel.beginSheetModal(for: window) { r in
-            if r == .OK { panel.urls.forEach(self.addFolder) }
+            if r == .OK { self.addFolders(panel.urls) }
         }
     }
 
@@ -558,8 +574,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     /// Status bar click and "Workspace: Trust Folder". Asks first: language servers run project code.
     /// ponytail: switch to editor.trustWorkspace() when it lands (same alert + LSPHub.trust).
-    func trustWorkspace() {
-        guard let root = editor.current.flatMap({ LSPHub.shared.folder(for: $0.url) }) ?? search.root else { return } // the active file's folder: each is trusted on its own
+    func trustWorkspace(_ folder: URL? = nil) {
+        guard let root = folder ?? editor.current.flatMap({ LSPHub.shared.folder(for: $0.url) }) ?? search.root else { return } // the active file's folder: each is trusted on its own
         let a = NSAlert()
         a.messageText = "Trust the authors of \"\(root.lastPathComponent)\"?"
         a.informativeText = "Language servers (gopls, rust-analyzer, typescript-language-server) run code from this folder: build scripts, plugins and node_modules. Trust it only if you trust where it came from. Highlighting works without trust."

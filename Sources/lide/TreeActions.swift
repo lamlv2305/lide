@@ -24,6 +24,7 @@ extension AppDelegate {
                       ActionItem("Move to Trash") { [weak self] in self?.trashItem(url) }]
         }
         items += [.separator(), ActionItem("Add Folder to Workspace…") { [weak self] in self?.addFolderToWorkspace(nil) }]
+        if isFolderRow && !LSPHub.isTrusted(url) { items.append(ActionItem("Trust Folder…") { [weak self] in self?.trustWorkspace(url) }) } // a folder with no open file
         if isFolderRow && workspace.count > 1 { items.append(ActionItem("Remove Folder from Workspace") { [weak self] in self?.removeFolder(url) }) }
         return items
     }

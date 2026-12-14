@@ -349,7 +349,7 @@ extension EditorArea {
                 case .ready: lsp = name; look = .ready
                 case .starting: lsp = name + ": starting"; look = .busy
                 case .notFound: lsp = name + ": not found"; look = .bad
-                case .crashed: lsp = name + (LSPHub.shared.failure(for: cmd) == "exited twice" ? ": crashed" : ": failed"); look = .bad
+                case .crashed: lsp = name + (LSPHub.shared.failure(for: cmd, at: d.url) == "exited twice" ? ": crashed" : ": failed"); look = .bad
                 }
             }
         }
@@ -383,13 +383,13 @@ extension EditorArea {
                 case nil: info("\(cmd): not started")
                 case .server(let s)?:
                     let word = switch s { case .ready: "running"; case .starting: "starting"; case .notFound: "not found on PATH"; case .crashed: "crashed" }
-                    info("\(cmd): \(word)" + (hub.version(for: cmd).map { " (\($0))" } ?? ""))
-                    if s == .crashed, let why = hub.failure(for: cmd) { info(why.count > 90 ? String(why.prefix(90)) + "…" : why) }
-                    if let exe = hub.exe(for: cmd) ?? hub.find(cmd) {
+                    info("\(cmd): \(word)" + (hub.version(for: cmd, at: d.url).map { " (\($0))" } ?? ""))
+                    if s == .crashed, let why = hub.failure(for: cmd, at: d.url) { info(why.count > 90 ? String(why.prefix(90)) + "…" : why) }
+                    if let exe = hub.exe(for: cmd, at: d.url) ?? hub.find(cmd) {
                         info("Binary: " + short(exe))
                         let real = URL(fileURLWithPath: exe).resolvingSymlinksInPath().path
                         if real != exe { info("Links to: " + short(real)) }
-                        if let root = hub.root { info("Workspace: " + short(root.path)) }
+                        if let root = hub.folder(for: d.url) ?? hub.root { info("Workspace: " + short(root.path)) }
                         m.addItem(.separator())
                         m.addItem(ActionItem("Copy Binary Path") { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(exe, forType: .string) })
                         m.addItem(ActionItem("Restart \(cmd)") { [weak self] in self?.restartServer(cmd) })
@@ -544,7 +544,7 @@ extension EditorArea {
     /// servers.json changed: docs whose server is now a different one move to it.
     func userServersChanged() {
         for d in docs where d.loaded && !d.large && d.readOnlyReason == nil {
-            guard d.lsp == nil || d.lsp !== d.server.flatMap({ LSPHub.shared.client($0.cmd) }) else { continue }
+            guard d.lsp == nil || d.lsp !== d.server.flatMap({ LSPHub.shared.client($0.cmd, for: d.url) }) else { continue }
             LSPHub.shared.closed(d)
             d.lsp = nil
             diagnostics(d.url, [])
@@ -555,8 +555,8 @@ extension EditorArea {
 
     /// Fresh server process for every open doc that uses cmd.
     func restartServer(_ cmd: String) {
-        let running = LSPHub.shared.client(cmd)
-        let users = docs.filter { $0.server?.cmd == cmd || (running != nil && $0.lsp === running) }
+        let running = LSPHub.shared.clients(of: cmd) // every folder's
+        let users = docs.filter { d in d.server?.cmd == cmd || running.contains { $0 === d.lsp } }
         users.forEach { LSPHub.shared.closed($0) } // a doc may sit on another server (the pick changed): close it there
         LSPHub.shared.restart(cmd, files: users.map(\.url))
         for d in users {

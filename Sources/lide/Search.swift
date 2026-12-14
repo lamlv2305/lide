@@ -33,12 +33,15 @@ struct Folders: Equatable {
     let labels: [String]
     init(_ urls: [URL]) {
         self.urls = urls
-        var seen: [String: Int] = [:]
-        labels = urls.map { u in
+        var used = Set<String>(), out: [String] = []
+        for u in urls { // unique against every label so far, also a folder really named "app (2)"
             let n = u.lastPathComponent
-            seen[n, default: 0] += 1
-            return seen[n]! == 1 ? n : "\(n) (\(seen[n]!))"
+            var l = n, k = 1
+            while used.contains(l) { k += 1; l = "\(n) (\(k))" }
+            used.insert(l)
+            out.append(l)
         }
+        labels = out
     }
     var key: String { urls.map(\.path).joined(separator: "\n") }
     // ponytail: a folder opened inside another open folder lists its files twice in search and go to file; dedupe if people nest folders
