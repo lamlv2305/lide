@@ -1411,6 +1411,7 @@ func editorUISelfTest() {
     homeSelfTest()
     treeActionsSelfTest()
     settingsSelfTest()
+    explorerFoldSelfTest()
     serversSelfTest()
     lspFeaturesSelfTest()
     selectionSelfTest()

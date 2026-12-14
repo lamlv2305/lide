@@ -226,3 +226,20 @@ final class ThinLabel: NSTextField {
         super.draw(dirty)
     }
 }
+
+/// A click on the folder header hides the tree; a second click shows it.
+func explorerFoldSelfTest() {
+    let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 300), styleMask: [.titled], backing: .buffered, defer: true)
+    let pane = ExplorerPane(frame: w.contentView!.bounds), tree = NSView()
+    w.contentView!.addSubview(pane)
+    pane.add(tree)
+    func click() {
+        let e = NSEvent.mouseEvent(with: .leftMouseDown, location: NSPoint(x: 50, y: 300 - ExplorerPane.sectionH / 2), modifierFlags: [], timestamp: 0,
+                                   windowNumber: w.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+        pane.mouseDown(with: e)
+    }
+    click()
+    precondition(pane.folded && tree.isHidden, "header click folds the tree")
+    click()
+    precondition(!pane.folded && !tree.isHidden, "second click shows it again")
+}
