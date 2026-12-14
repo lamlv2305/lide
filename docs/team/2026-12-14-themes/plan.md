@@ -47,4 +47,4 @@ One coder, two tasks in order (same files: Style.swift, main.swift).
 - [ ] security-reviewer: skipped? (no risk area: no deps, no I/O in phase 1) - decide at Gate
 - [ ] verifier: all phase 1 Done checks PASS
 - [ ] reviewer: SHIP
-Status: PLANNED
+Status: BUILDING (plan approved by human 2026-12-14)

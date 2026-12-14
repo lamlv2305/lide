@@ -53,5 +53,5 @@
 ## 2026-12-14 Themes phase 1 plan (built-in themes + picker)
 - Chosen: Pal gets a name; 14 built-ins in Swift; new themes via a builder that derives UI-only colors from published base colors; two prefs (dark/light pick) cached in statics, rebuilt on UserDefaults change; one themeChanged() repaint (painted reset, not whole-doc highlight) proven by an offscreen-window self test; palette preview cleaned up by one onClose(picked:) on every hide path; --render gets --theme-dark/--theme-light.
 - Rejected: window.appearance toggle to force repaint (breaks follow-system, misses syntax); full hand-written Pal per theme (3x data, invented colors); bundled JSON resources now (phase 2 adds parsing); defaults write for proofs (touches user prefs).
-- Risks accepted: derived UI colors may look a bit off vs each theme's own app (leader; contrast test bounds it). Gutter color change for defaults and Solarized Light 4.13:1 exemption: ESCALATED to human.
+- Risks accepted: derived UI colors may look a bit off vs each theme's own app (leader; contrast test bounds it). Gutter follows theme for all themes, One Dark/Light gutters change (human chose A). Solarized Light body text 4.13:1 kept as published, exempt by name (human delegated, leader chose: fidelity to the theme over a modified color).
 - Negative rounds: 2, final verdict: PASS-with-fixes (fixes applied).

@@ -25,7 +25,7 @@ Spec: spec.md (same folder). Repo: lide, a macOS AppKit editor in Swift. No SPM 
 - Sources/lide/UI/Chrome.swift:117-139: `palettes.show(in:placeholder:items:filter:onQuery:onPick:)`; PaletteHost takes PalettePanel.onCancel to hide(); click-outside catcher also hide(). onPick hides then picks.
 - Sources/lide/UI/Palette.swift: ListView.selected (:16, didSet only redraws), up/down -> list.move (:134-135), Esc -> onCancel (:137), PalettePanel.restyle (:117, CALayer cgColor).
 - Places that read the palette directly (must follow the selected theme):
-  Gutter.swift:41-42 HARDCODED line-number/git colors (Theme.hex(0x858585)...) -> see t1 step 4 GUTTER_DECISION before touching; Gutter.swift:101;
+  Gutter.swift:41-42 HARDCODED line-number/git colors (Theme.hex(0x858585)...) -> use Pal.lineNo/lineNoActive/gitAdd/gitMod/gitDel (human approved the visible change for defaults); Gutter.swift:101;
   Indent.swift:153,270; EditCommands.swift:279; EditorUI.swift:698,933; LSPFeatures.swift:124,245; Chrome.swift:31,74;
   UI/Preview.swift:8 HARDCODED `dark ? Style.oneDark : Style.oneLight` and :22 `Style.oneDark.muted`; Popovers.swift:12 (layer).
   Tests at EditorUI.swift:1415,1423 pass Style.oneDark explicitly (fine to keep).

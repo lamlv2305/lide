@@ -43,6 +43,7 @@ Phase 2: theme files
 - macOS 14+, Swift 6.1 toolchain, AppKit only, no SPM dependencies (README promise).
 - Theme switch and startup must not get slower in a way you can feel: loading the themes folder happens once and on change, not per draw.
 - Existing self tests keep passing. One Dark / One Light colors stay byte-for-byte the same.
+- Exception (human, 2026-12-14): the gutter (line numbers, git bars) now uses theme colors for every theme, so One Dark / One Light gutters change slightly.
 
 ## Done checks
 Phase 1
@@ -50,7 +51,7 @@ Phase 1
 2. `.build/release/lide --selftest` -> exits 0, prints all "selftest ok" lines, plus a theme selftest line.
 3. Theme selftest checks: 14 built-in themes, unique names, correct dark/light tag on each (dark tag = background luminance < 0.2),
    body text vs background contrast >= 4.5:1 on each theme, except themes whose PUBLISHED body color is lower (e.g. Solarized Light 4.13:1):
-   those keep the published color and are listed by name in the test (accepted by human 2026-12-14). One Dark/One Light equal to the old values (all fields).
+   those keep the published color and are listed by name in the test (human delegated the choice; leader chose to keep published colors 2026-12-14). One Dark/One Light equal to the old values (all fields).
 4. Fresh settings (no saved pick) -> app opens with One Dark in dark mode, One Light in light mode (same as today).
 5. Settings > Appearance: pick "Dracula" as the dark theme while macOS is dark -> editor, gutter, tabs, status bar, tree
    change to Dracula at once. A screenshot shows Dracula background #282a36.
