@@ -103,6 +103,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         window.title = "lide"
         window.titlebarAppearsTransparent = true // traffic lights sit on our title bar
         window.titleVisibility = .hidden
+        window.toolbar = NSToolbar(identifier: "main") // empty: makes the title bar the compact toolbar height, so the window buttons sit centered in it
+        window.toolbarStyle = .unifiedCompact
         window.delegate = self // appearance follows the system
         // syntax and LSP colors are written as plain temporary attributes: recolor when light/dark flips
         appearanceObs = window.observe(\.effectiveAppearance) { [weak self] _, _ in
@@ -117,6 +119,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         editor.onTabs = { [weak self] in
             guard let self else { return }
             self.saveSession()
+            self.rootView.titleBar.file = self.editor.current?.url.lastPathComponent ?? ""
             if self.editor.current != nil { self.hideHome() } // a document opened without a folder (servers.json)
         }
         tree.git = git
@@ -387,7 +390,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         hideHome()
         tree.setRoot(url)
         window.title = url.lastPathComponent
-        rootView.titleBar.project = url.lastPathComponent
+        rootView.titleBar.project = tildePath(url.path)
         if !headless { UserDefaults.standard.set(url.path, forKey: "lastRoot") } // --render and tests keep the user's
         if search.root?.path != url.path { saveSession() } // the folder being left
         noteRecent(url)

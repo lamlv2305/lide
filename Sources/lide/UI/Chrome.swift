@@ -4,8 +4,9 @@ import AppKit
 
 /// Title bar strip under the traffic lights: project name and git branch, muted.
 final class TitleBar: StyledView {
-    static let height: CGFloat = 38
-    var project = "" { didSet { needsDisplay = true } }
+    static let height: CGFloat = 38 // the unified compact toolbar's height: AppKit centers the window buttons in it
+    var project = "" { didSet { needsDisplay = true } } // ~/path of the folder, or "lide" on the home screen
+    var file = "" { didSet { needsDisplay = true } } // the current document's name
     var branch = "" { didSet { needsDisplay = true } }
     override var mouseDownCanMoveWindow: Bool { true }
 
@@ -14,12 +15,18 @@ final class TitleBar: StyledView {
         p.bar.setFill(); bounds.fill()
         line(bounds.height - 1, 0, bounds.width, p.border)
         var x: CGFloat = 84 // clear of the traffic lights
-        x += Style.text(project, x: x, midY: mid, font: .systemFont(ofSize: 13, weight: .medium), color: p.text, maxW: bounds.width - x - 16)
         if !branch.isEmpty {
-            x += Style.s12
             Style.symbol("arrow.triangle.branch", 11, p.muted)?.draw(in: NSRect(x: x, y: mid - 7, width: 14, height: 14)); x += 18
-            Style.text(branch, x: x, midY: mid, font: Style.uiSmall, color: p.muted, maxW: max(bounds.width - x - 16, 0))
+            x += Style.text(branch, x: x, midY: mid, font: Style.uiSmall, color: p.muted, maxW: 200) + Style.s16
         }
+        // "main.swift — ~/code/lide" centered, like VS Code; pushed right when the branch would overlap
+        let (font, sep) = (NSFont.systemFont(ofSize: 13), file.isEmpty || project.isEmpty ? "" : " — ")
+        func w(_ s: String) -> CGFloat { ceil((s as NSString).size(withAttributes: [.font: font]).width) }
+        let total = w(file) + w(sep) + w(project)
+        var tx = max(((bounds.width - total) / 2).rounded(), x)
+        let maxX = bounds.width - Style.s12
+        tx += Style.text(file, x: tx, midY: mid, font: font, color: p.text, maxW: max(maxX - tx, 0))
+        Style.text(sep + project, x: tx, midY: mid, font: font, color: p.muted, maxW: max(maxX - tx, 0))
     }
     override func mouseDown(with e: NSEvent) {
         if e.clickCount == 2 { window?.zoom(nil) } else { super.mouseDown(with: e) }

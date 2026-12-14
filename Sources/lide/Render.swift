@@ -55,6 +55,17 @@ func renderMain(args: [String]) -> Never {
         guard let doc = d.editor.current else { return }
         doc.scroll.reflectScrolledClipView(doc.scroll.contentView)
     }
+    func snap(_ w: NSWindow, _ name: String, dark: Bool) {
+        w.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        spin(0.3)
+        guard let v = w.contentView?.superview else { return }
+        v.layoutSubtreeIfNeeded()
+        guard let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) else { return }
+        v.cacheDisplay(in: v.bounds, to: rep)
+        try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: dir + "/" + name))
+        print("wrote", dir + "/" + name)
+    }
     func shot(_ name: String, dark: Bool) {
         d.window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         nudge()
@@ -89,6 +100,10 @@ func renderMain(args: [String]) -> Never {
     spin(0.2)
     shot("commands-editor-dark.png", dark: true)
     d.palettes.hide()
+    for (s, name) in [(SettingsWindow.Section.editor, "editor"), (.appearance, "appearance"), (.servers, "servers")] {
+        let w = d.settings.prepare(s)
+        for dark in name == "appearance" ? [true, false] : [true] { snap(w, "settings-\(name)-\(dark ? "dark" : "light").png", dark: dark) }
+    }
     if gotDiag, let doc = d.editor.current {
         let ns = doc.ns
         func at(_ s: String, _ extra: Int = 0) -> Int? {

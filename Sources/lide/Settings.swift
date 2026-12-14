@@ -61,6 +61,13 @@ final class SettingsWindow: NSObject, NSTableViewDataSource, NSTableViewDelegate
 
     var windowNumber: Int { window?.windowNumber ?? 0 }
 
+    /// --render: the window with this section, built offscreen and never shown.
+    func prepare(_ s: Section) -> NSWindow {
+        if window == nil { build() }
+        sidebar.selectRowIndexes([s.rawValue], byExtendingSelection: false)
+        return window!
+    }
+
     /// Redraw the page, e.g. after the font changed from the menu.
     func reload() { if window?.isVisible == true { render() } }
 
