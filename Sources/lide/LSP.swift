@@ -81,6 +81,7 @@ final class LSPHub {
 
     /// Full path of a server binary on the sanitized PATH; nil if missing or PATH isn't known yet.
     func find(_ cmd: String) -> String? {
+        if let p = ServerPaths.get(cmd), ServerPaths.problem(p, root: root) == nil { return p } // picked by hand in Settings
         if cmd.contains("/") { // a full path from servers.json
             let p = (cmd as NSString).expandingTildeInPath
             return FileManager.default.isExecutableFile(atPath: p) ? p : nil
@@ -215,8 +216,12 @@ func shellPath() -> [String] {
             dirs += s[r.upperBound...].trimmingCharacters(in: .whitespacesAndNewlines).split(separator: ":").map(String.init)
         }
     }
-    return dirs + ["/opt/homebrew/bin", "/usr/local/bin", NSHomeDirectory() + "/go/bin"]
+    return dirs + serverDirs
 }
+
+/// Where installers put servers that the shell PATH may miss. Fixed, absolute, searched after PATH (and still through sanitizePath).
+let serverDirs = ["/opt/homebrew/bin", "/usr/local/bin", "/opt/homebrew/opt/llvm/bin", "/usr/local/opt/llvm/bin"]
+    + [".cargo/bin", "go/bin", ".local/bin", ".npm-global/bin", ".bun/bin", ".rbenv/shims", ".asdf/shims"].map { NSHomeDirectory() + "/" + $0 }
 
 /// JSON-RPC client over stdio. Public methods and callbacks run on the main thread.
 /// JSON encoding, pipe writes and the shadow texts live on one serial write queue; replies are decoded on the reader thread.
@@ -310,7 +315,7 @@ final class LSPClient {
             "capabilities": [
                 "general": ["positionEncodings": ["utf-16"]],
                 "workspace": ["configuration": true, "workspaceFolders": true, "workspaceEdit": ["documentChanges": true],
-                              "applyEdit": true, "executeCommand": [:], "symbol": ["symbolKind": ["valueSet": Array(1...26)]]],
+                              "applyEdit": true, "executeCommand": [:], "semanticTokens": ["refreshSupport": true], "symbol": ["symbolKind": ["valueSet": Array(1...26)]]],
                 "textDocument": [
                     "synchronization": ["dynamicRegistration": false],
                     "publishDiagnostics": ["relatedInformation": false],
@@ -691,6 +696,8 @@ final class LSPClient {
         var result: Any = NSNull()
         if method == "workspace/configuration", let items = (params as? [String: Any])?["items"] as? [Any] {
             result = items.map { _ in ["semanticTokens": true] }
+        } else if method == "workspace/semanticTokens/refresh" { // e.g. sourcekit-lsp once it has the build settings
+            for od in open.values { if let d = od.doc { requestTokens(d) } }
         } else if method == "workspace/applyEdit" {
             let edit = LSPDecode.workspaceEdit((params as? [String: Any])?["edit"])
             result = ["applied": edit.map(onApplyEdit) ?? false]

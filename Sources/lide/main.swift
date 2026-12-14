@@ -30,7 +30,7 @@ app.run()
 /// Tests flip settings and put them back, but a failed run stops before that: the next run puts back this snapshot first.
 /// Only settings keys: recent folders and sessions belong to the user's own runs.
 func keepingSettings(_ body: () -> Void) {
-    let keys = ["autoClosePairs", "detectIndentation", "fontName", "fontSize", "formatOnSave", "iconTheme", "indentGuides",
+    let keys = ["autoClosePairs", "detectIndentation", "serverPaths", "fontName", "fontSize", "formatOnSave", "iconTheme", "indentGuides",
                 "insertFinalNewline", "insertSpaces", "lineHeight", "tabSize", "themeDark", "themeLight", "trimTrailingWhitespace", "wordWrap", "lastRoot"]
     let d = UserDefaults.standard
     let snap = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("lide-selftest-settings.plist")

@@ -80,12 +80,44 @@ enum Highlighter {
         Rule(#"^[ \t]*(?:-[ \t]+)?("[^"\n]*"|'[^'\n]*'|[^\s#'"][^:#\n]*?)[ \t]*:(?=\s|$)"#, Theme.variable, lines: true),
     ]
 
+    /// Basic colors for languages without a grammar: numbers, keywords, then comments and strings on top (one pass, so a quote in a comment stays a comment).
+    private static func basic(_ words: String, line: String, block: Bool = true, singleQuote: Bool = false, extra: [Rule] = []) -> [Rule] {
+        let kw = words.split(separator: " ").map { NSRegularExpression.escapedPattern(for: String($0)) }.joined(separator: "|")
+        let comment = NSRegularExpression.escapedPattern(for: line) + "[^\\n]*" + (block ? #"|/\*[\s\S]*?\*/"# : "")
+        let str = #""(?:\\.|[^"\\\n])*""# + (singleQuote ? #"|'(?:\\.|[^'\\\n])*'"# : "")
+        return [num, Rule(#"\b(?:"# + kw + #")\b"#, Theme.keyword)] + extra + [Rule("(" + comment + ")|(" + str + ")", Theme.comment, Theme.string)]
+    }
+    private static let cWords = "auto break case char const continue default do double else enum extern float for goto if inline int long register restrict return short signed sizeof static struct switch typedef union unsigned void volatile while bool true false NULL"
+    private static let preproc = Rule(#"^[ \t]*#[ \t]*\w+"#, Theme.keyword, lines: true)
+    static let swift = basic("let var func if else guard return import struct class enum protocol extension for in while repeat switch case default break continue where self Self init deinit nil true false try catch throw throws rethrows async await static private fileprivate internal public open final override mutating inout some any is as typealias associatedtype defer do weak unowned lazy get set willSet didSet subscript convenience required", line: "//")
+    static let c = basic(cWords, line: "//", singleQuote: true, extra: [preproc])
+    static let cpp = basic(cWords + " class namespace template typename public private protected virtual override new delete this nullptr using try catch throw constexpr noexcept explicit friend operator mutable static_cast dynamic_cast reinterpret_cast const_cast", line: "//", singleQuote: true, extra: [preproc])
+    static let python = basic("and as assert async await break class continue def del elif else except False finally for from global if import in is lambda None nonlocal not or pass raise return True try while with yield self", line: "#", block: false, singleQuote: true)
+    static let solidity = basic("pragma solidity contract interface library abstract function modifier event emit struct enum mapping address bool string bytes public private internal external view pure payable returns return if else for while do break continue new delete memory storage calldata constant immutable override virtual require revert assert import using is this true false error", line: "//",
+                                extra: [Rule(#"\b(?:u?int\d*|bytes\d+)\b"#, Theme.type)])
+    static let java = basic("abstract assert boolean break byte case catch char class const continue default do double else enum extends final finally float for if implements import instanceof int interface long native new package private protected public return short static strictfp super switch synchronized this throw throws transient try void volatile while var record true false null", line: "//", singleQuote: true)
+    static let lua = basic("and break do else elseif end false for function goto if in local nil not or repeat return then true until while", line: "--", block: false, singleQuote: true)
+    static let ruby = basic("alias and begin break case class def defined? do else elsif end ensure false for if in module next nil not or redo rescue retry return self super then true undef unless until when while yield require attr_accessor attr_reader", line: "#", block: false, singleQuote: true)
+    static let zig = basic("const var fn pub return if else while for switch break continue struct enum union error try catch defer errdefer comptime inline export extern test null undefined true false and or orelse unreachable usingnamespace anytype type", line: "//", block: false)
+    static let bash = basic("if then else elif fi case esac for while until do done in function return local export readonly declare exit set unset shift source", line: "#", block: false, singleQuote: true,
+                            extra: [Rule(#"\$\{[^}\n]*\}|\$\w+"#, Theme.variable)])
+
     static func spans(_ s: String, _ lang: Lang) -> [(NSRange, NSColor)] {
         let rules: [Rule] = switch lang {
         case .md: md
         case .json: json
         case .yaml: yaml
         case .go, .rust, .js, .jsx, .ts, .tsx: [] // tree-sitter (see Languages.swift)
+        case .swift: swift
+        case .c: c
+        case .cpp: cpp
+        case .python: python
+        case .solidity: solidity
+        case .java: java
+        case .lua: lua
+        case .ruby: ruby
+        case .zig: zig
+        case .bash: bash
         }
         let full = NSRange(location: 0, length: (s as NSString).length)
         var out: [(NSRange, NSColor)] = []
@@ -192,6 +224,13 @@ func selfTest() {
     precondition(color(y, .yaml, at: "note") == Theme.comment, "yaml comment line")
     precondition(color(y, .yaml, at: "# c") == Theme.comment, "yaml trailing comment")
     precondition(color(y, .yaml, at: "true") == Theme.constant, "yaml bool")
+    let sw = "let s = \"// no\" // yes let\nfunc f() { return 42 }\n"
+    precondition(color(sw, .swift, at: "let") == Theme.keyword && color(sw, .swift, at: "42") == Theme.number, "swift keyword, number")
+    precondition(color(sw, .swift, at: "\"// no\"") == Theme.string && color(sw, .swift, at: "// yes") == Theme.comment, "swift: // in a string is a string, a keyword in a comment is a comment")
+    let py = "x = '#a' # c if\n"
+    precondition(color(py, .python, at: "'#a'") == Theme.string && color(py, .python, at: "# c") == Theme.comment, "python # in a string, comment")
+    precondition(color("echo \"$HOME\" $PATH\n", .bash, at: "$PATH") == Theme.variable, "bash variable")
+    precondition(color("uint256 x; // a\n", .solidity, at: "uint256") == Theme.type, "solidity uint type")
     // indentation
     let tabs = "func f() {\n\tif x {\n\t\ty()\n\n\t}\n}\n" as NSString
     precondition(Indent.detect(tabs, tab: 4)! == (true, 4), "detect tabs")

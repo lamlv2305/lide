@@ -154,6 +154,16 @@ func languageName(_ l: Lang) -> String {
     case .md: "Markdown"
     case .json: "JSON"
     case .yaml: "YAML"
+    case .swift: "Swift"
+    case .c: "C"
+    case .cpp: "C++"
+    case .python: "Python"
+    case .solidity: "Solidity"
+    case .java: "Java"
+    case .lua: "Lua"
+    case .ruby: "Ruby"
+    case .zig: "Zig"
+    case .bash: "Shell Script"
     }
 }
 
@@ -1399,6 +1409,7 @@ func editorUISelfTest() {
     homeSelfTest()
     treeActionsSelfTest()
     settingsSelfTest()
+    serversSelfTest()
     lspFeaturesSelfTest()
     selectionSelfTest()
     replaceInFilesSelfTest()

@@ -154,6 +154,8 @@ final class OutlineButton: NSButton {
         self.init(frame: .zero)
         self.title = title; self.target = target; self.action = action
         isBordered = false; bezelStyle = .regularSquare; setButtonType(.momentaryPushIn)
+        setContentHuggingPriority(.required, for: .horizontal)
+        setContentCompressionResistancePriority(.required, for: .horizontal)
     }
     override var intrinsicContentSize: NSSize {
         let w = (title as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 13, weight: .medium)]).width

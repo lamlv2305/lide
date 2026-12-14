@@ -1,19 +1,5 @@
 import AppKit
 
-/// Language servers lide uses, and how to install each one.
-struct ServerInfo {
-    let cmd: String
-    let langs: String
-    let install: String
-}
-
-let knownServers = [
-    ServerInfo(cmd: "gopls", langs: "Go", install: "go install golang.org/x/tools/gopls@latest"),
-    ServerInfo(cmd: "rust-analyzer", langs: "Rust", install: "rustup component add rust-analyzer"),
-    ServerInfo(cmd: "typescript-language-server", langs: "JavaScript, TypeScript", install: "npm install -g typescript-language-server typescript"),
-    ServerInfo(cmd: "yaml-language-server", langs: "YAML", install: "npm install -g yaml-language-server"),
-]
-
 /// Settings window: sections in a sidebar, each page a set of cards with rows (title, note, control).
 final class SettingsWindow: NSObject, NSTableViewDataSource, NSTableViewDelegate {
     enum Section: Int, CaseIterable {
@@ -308,23 +294,39 @@ final class SettingsWindow: NSObject, NSTableViewDataSource, NSTableViewDelegate
 
     private func serverGroups() -> [(String, [NSView])] {
         var list: [NSView] = []
-        for (i, s) in knownServers.enumerated() {
+        for (i, (s, langs)) in LanguagePack.allServers.enumerated() {
+            let what = langs.map(languageName).joined(separator: ", ")
             let exe = checking ? nil : LSPHub.shared.find(s.cmd)
-            let symbol = checking ? "clock" : exe != nil ? "checkmark.circle.fill" : "xmark.circle.fill"
-            let icon = NSImageView(image: NSImage(systemSymbolName: symbol, accessibilityDescription: nil)!)
+            let picked = ServerPaths.get(s.cmd) != nil
+            let icon = NSImageView(image: NSImage(systemSymbolName: checking ? "clock" : exe != nil ? "checkmark.circle.fill" : "xmark.circle.fill", accessibilityDescription: nil)!)
             icon.contentTintColor = checking ? .secondaryLabelColor : exe != nil ? .systemGreen : .systemRed
+            func button(_ t: String, _ a: Selector) -> OutlineButton { let b = OutlineButton(t, target: self, action: a); b.tag = i; return b }
+            var buttons: [NSView] = []
+            var extra: [NSView] = []
+            let note: String
             if checking {
-                list.append(row(s.cmd, "\(s.langs) · checking…", nil, icon: icon))
+                note = "\(what) · checking…"
             } else if let exe {
-                list.append(row(s.cmd, "\(s.langs) · \(exe)", nil, icon: icon))
+                note = "\(what) · \(exe)" + (picked ? " (chosen)" : "")
+                buttons = picked ? [button("Reset", #selector(resetServer(_:)))] : [button("Choose…", #selector(chooseServer(_:)))]
             } else {
-                let cmd = Self.label(s.install, 11, .regular, Style.dyn { $0.text })
-                cmd.isSelectable = true
-                cmd.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
-                let copy = OutlineButton("Copy", target: self, action: #selector(copyInstall(_:)))
-                copy.tag = i
-                list.append(row(s.cmd, "\(s.langs) · not installed", copy, icon: icon, extra: [cmd]))
+                note = "\(what) · not installed" + (picked ? " (the chosen file is gone)" : "")
+                if let cmd = s.install {
+                    let l = Self.label(cmd, 11, .regular, Style.dyn { $0.text })
+                    l.isSelectable = true
+                    l.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
+                    l.lineBreakMode = .byTruncatingTail // a long command must not widen the window; Copy gets all of it
+                    l.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+                    extra = [l]
+                    buttons.append(button("Copy", #selector(copyInstall(_:))))
+                }
+                buttons += [button("Guide", #selector(openGuide(_:))), button("Choose…", #selector(chooseServer(_:)))]
             }
+            let bs = NSStackView(views: buttons)
+            bs.spacing = 6
+            bs.setHuggingPriority(.required, for: .horizontal)
+            bs.setContentCompressionResistancePriority(.required, for: .horizontal)
+            list.append(row(s.cmd, note, buttons.isEmpty ? nil : bs, icon: icon, extra: extra))
         }
         for s in UserServers.list {
             let exe = checking ? nil : LSPHub.shared.find(s.command)
@@ -425,8 +427,47 @@ final class SettingsWindow: NSObject, NSTableViewDataSource, NSTableViewDelegate
     func refresh() { if window != nil && (section == .servers || section == .appearance || !query.isEmpty) { render() } }
 
     @objc private func copyInstall(_ b: NSButton) {
+        guard let cmd = LanguagePack.allServers[b.tag].spec.install else { return }
         NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(knownServers[b.tag].install, forType: .string)
+        NSPasteboard.general.setString(cmd, forType: .string)
+    }
+
+    /// Opens a link (tests replace it).
+    static var openURL: (URL) -> Void = { NSWorkspace.shared.open($0) }
+    /// Picks a server file (tests replace it); nil when cancelled.
+    static var pickFile: (NSWindow?, @escaping (String?) -> Void) -> Void = { w, done in
+        let p = NSOpenPanel()
+        p.canChooseFiles = true
+        p.canChooseDirectories = false
+        p.treatsFilePackagesAsDirectories = true // servers can live inside .app bundles (Xcode)
+        p.message = "Choose the language server program"
+        if let w { p.beginSheetModal(for: w) { done($0 == .OK ? p.url?.path : nil) } } else { done(p.runModal() == .OK ? p.url?.path : nil) }
+    }
+
+    @objc private func openGuide(_ b: NSButton) {
+        if let u = URL(string: LanguagePack.allServers[b.tag].spec.url), u.scheme == "https" { Self.openURL(u) }
+    }
+
+    @objc private func chooseServer(_ b: NSButton) {
+        let cmd = LanguagePack.allServers[b.tag].spec.cmd
+        Self.pickFile(window) { [weak self] path in
+            guard let self, let path else { return }
+            if let why = ServerPaths.problem(path, root: LSPHub.shared.root) {
+                let a = NSAlert()
+                a.messageText = "Can't use this file for (cmd)"
+                a.informativeText = why
+                if let w = self.window { a.beginSheetModal(for: w) } else { a.runModal() }
+                return
+            }
+            ServerPaths.set(cmd, path)
+            self.render()
+            self.onFound() // open files of that language start the server
+        }
+    }
+
+    @objc private func resetServer(_ b: NSButton) {
+        ServerPaths.set(LanguagePack.allServers[b.tag].spec.cmd, nil)
+        render()
     }
 }
 
@@ -528,4 +569,60 @@ func settingsSelfTest() {
     precondition(s.section == .editor && row("Font size") != nil, "cleared: back to the section")
     w.close()
     print("settings selftest ok")
+}
+
+func serversSelfTest() {
+    for (s, langs) in LanguagePack.allServers {
+        precondition(!langs.isEmpty && !s.cmd.contains("/") && s.url.hasPrefix("https://"), "\(s.cmd): official https link")
+    }
+    precondition(serverDirs.allSatisfy { $0.hasPrefix("/") }, "extra server folders are absolute")
+
+    // a picked file: absolute, runnable, outside the project (real path)
+    let fm = FileManager.default
+    let tmp = fm.temporaryDirectory.appendingPathComponent("lide-servers-\(getpid())").resolvingSymlinksInPath()
+    let root = tmp.appendingPathComponent("proj"), inside = root.appendingPathComponent("bin/fake-ls")
+    try? fm.createDirectory(at: inside.deletingLastPathComponent(), withIntermediateDirectories: true)
+    fm.createFile(atPath: inside.path, contents: Data("#!/bin/sh\n".utf8), attributes: [.posixPermissions: 0o755])
+    let link = tmp.appendingPathComponent("outside-link")
+    try? fm.createSymbolicLink(at: link, withDestinationURL: inside)
+    defer { try? fm.removeItem(at: tmp) }
+    precondition(ServerPaths.problem("bin/sh", root: nil) != nil, "relative path refused")
+    precondition(ServerPaths.problem("/etc/hosts", root: nil) != nil, "not runnable refused")
+    precondition(ServerPaths.problem("/bin", root: nil) != nil, "a folder refused")
+    precondition(ServerPaths.problem("/bin/sh", root: root) == nil, "a runnable file outside the project is fine")
+    precondition(ServerPaths.problem(inside.path, root: root) != nil, "a file inside the project is refused")
+    precondition(ServerPaths.problem(link.path, root: root) != nil, "a link into the project is refused (real path)")
+
+    // the pick wins over PATH, and is dropped when it turns unusable
+    let savedRoot = LSPHub.shared.root
+    ServerPaths.set("gopls", "/bin/sh")
+    precondition(LSPHub.shared.find("gopls") == "/bin/sh", "the chosen file is used")
+    LSPHub.shared.root = tmp
+    ServerPaths.set("gopls", link.path) // stored some other way, now inside the open project
+    LSPHub.shared.root = root
+    precondition(LSPHub.shared.find("gopls") != link.path, "a chosen file inside the open project is not used")
+    LSPHub.shared.root = savedRoot
+    ServerPaths.set("gopls", nil)
+
+    // Settings: Install Guide opens the official page, Choose… stores the pick (sinks, no panel, no browser)
+    var opened: [URL] = []
+    let (o, p) = (SettingsWindow.openURL, SettingsWindow.pickFile)
+    SettingsWindow.openURL = { opened.append($0) }
+    defer { SettingsWindow.openURL = o; SettingsWindow.pickFile = p }
+    let s = SettingsWindow()
+    let w = s.prepare(.servers)
+    func all(_ v: NSView) -> [NSView] { [v] + v.subviews.flatMap(all) }
+    let buttons = all(w.contentView!).compactMap { $0 as? OutlineButton }
+    if let guide = buttons.first(where: { $0.title == "Guide" }) {
+        guide.performClick(nil)
+        precondition(opened.count == 1 && opened[0].scheme == "https", "Guide opens the official https page: \(opened)")
+    }
+    guard let choose = buttons.first(where: { $0.title == "Choose…" }) else { preconditionFailure("a Choose… button") }
+    let cmd = LanguagePack.allServers[choose.tag].spec.cmd
+    SettingsWindow.pickFile = { _, done in done("/bin/sh") }
+    choose.performClick(nil)
+    precondition(ServerPaths.get(cmd) == "/bin/sh", "Choose… stores the picked file for \(cmd)")
+    ServerPaths.set(cmd, nil)
+    w.close()
+    print("servers selftest ok")
 }
