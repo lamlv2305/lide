@@ -104,7 +104,7 @@ enum Style {
 
     // UI text must reach 4.5:1 on the surfaces it sits on. Returns failures (empty = ok).
     // A theme whose published body color is below 4.5:1 (Themes.bodyExempt) is not held to fg/bg.
-    static func contrastFailures(_ pals: [Pal] = Themes.all) -> [String] {
+    static func contrastFailures(_ pals: [Pal] = Themes.builtin) -> [String] {
         var out: [String] = []
         for p in pals {
             let n = p.name

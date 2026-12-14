@@ -71,6 +71,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     var headless = false { didSet { if headless { sessionDefaults = nil } } } // --render: no frame autosave, no saved tabs or recent folders
     var sessionDefaults: UserDefaults? = .standard // tabs per folder and recent folders; nil: not kept
     private var appearanceObs: NSKeyValueObservation?
+    private var themeFolder: ThemeFolder?
 
     /// The palette changed (a theme pick, or light/dark flipped): repaint everything that holds a fixed color.
     func themeChanged() {
@@ -80,9 +81,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         restyleViews(in: [window])
     }
 
+    /// A file in the themes folder was added, changed or removed.
+    func reloadThemeFiles() {
+        let r = Themes.loadFiles(Themes.fileDir)
+        Themes.setLoaded(r.themes, errors: r.errors)
+        themeChanged()
+        settings.refresh()
+    }
+
     /// Window, panels and wiring. No ordering front, no activation: --render uses it too.
     func buildWindow() {
         UserServers.load()
+        if !headless { // tests and --render never read the user's theme files
+            let r = Themes.loadFiles(Themes.fileDir)
+            Themes.setLoaded(r.themes, errors: r.errors)
+            themeFolder = ThemeFolder(Themes.fileDir) { [weak self] in self?.reloadThemeFiles() }
+        }
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1200, height: 800),
                           styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                           backing: .buffered, defer: false)
@@ -108,6 +122,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         tree.git = git
         settings.onChange = { [weak self] in self?.editor.applyFont(); self?.tree.refresh() }
         settings.onThemeChange = { [weak self] in self?.themeChanged() }
+        settings.onOpenThemes = { [weak self] in
+            try? FileManager.default.createDirectory(at: Themes.fileDir, withIntermediateDirectories: true)
+            NSWorkspace.shared.open(Themes.fileDir)
+            self?.themeFolder?.watch() // the folder may be new
+        }
         settings.onFound = { [weak self] in // servers installed since launch
             self?.editor.docs.filter { $0.lsp == nil && !$0.large && $0.readOnlyReason == nil }.forEach { LSPHub.shared.attach($0) }
         }

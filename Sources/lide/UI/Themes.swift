@@ -2,12 +2,25 @@ import AppKit
 
 /// Built-in color themes. One Dark / One Light are written out in Style.swift; the others come from their published palettes
 /// through `theme(...)`, which derives the UI-only colors (panels, borders, muted text) by mixing bg and fg.
+/// Themes from files in ~/.config/lide/themes (ThemeFiles.swift) are added after them.
 enum Themes {
-    static let all: [Pal] = [
+    static let builtin: [Pal] = [
         Style.oneDark, Style.oneLight,
         dracula, solarizedDark, solarizedLight, githubDark, githubLight, tokyoNight,
         gruvboxDark, gruvboxLight, catppuccinMocha, catppuccinLatte, nord, monokai,
     ]
+    /// From theme files, and why the files that failed were skipped. Set on main by setLoaded.
+    private(set) static var loaded: [Pal] = []
+    private(set) static var fileErrors: [String] = []
+    static var all: [Pal] { builtin + loaded }
+
+    /// New theme files: a pick whose file is gone falls back to the default (named(...)).
+    static func setLoaded(_ themes: [Pal], errors: [String]) {
+        loaded = themes
+        fileErrors = errors
+        Style.picks.reload()
+    }
+
     /// Their published body color is under 4.5:1 on their own background; kept as published.
     static let bodyExempt: Set<String> = ["Solarized Dark", "Solarized Light"]
 
@@ -53,7 +66,7 @@ enum Themes {
     }
 
     /// bg, fg, comment and the accents are the theme's published colors; `syntax` overrides the default capture mapping.
-    private static func theme(_ name: String, dark: Bool, bg: UInt32, fg: UInt32, text: UInt32? = nil, comment: UInt32, accent: UInt32, lift: CGFloat = 1,
+    static func theme(_ name: String, dark: Bool, bg: UInt32, fg: UInt32, text: UInt32? = nil, comment: UInt32, accent: UInt32, lift: CGFloat = 1,
                               red: UInt32, orange: UInt32, yellow: UInt32, green: UInt32, cyan: UInt32, blue: UInt32, purple: UInt32,
                               syntax over: [String: UInt32] = [:]) -> Pal {
         let (B, F, T) = (hex(bg), hex(fg), hex(text ?? fg))
@@ -178,9 +191,9 @@ func themeSelfTest() {
         return [s.redComponent, s.greenComponent, s.blueComponent].map { String(format: "%02x", Int(($0 * 255).rounded())) }.joined()
     }
 
-    precondition(Themes.all.count == 14, "14 themes: \(Themes.all.count)")
+    precondition(Themes.builtin.count == 14 && Themes.all.count == 14, "14 themes, none loaded in tests: \(Themes.all.count)")
     precondition(Set(Themes.all.map(\.name)).count == 14, "theme names are unique")
-    for p in Themes.all {
+    for p in Themes.builtin {
         precondition(p.dark == (Style.luminance(p.bg) < 0.2), "\(p.name): dark flag matches the background")
         precondition(Style.contrast(p.text, p.bg) >= 4.5, "\(p.name): text/bg \(Style.contrast(p.text, p.bg))")
         precondition(Style.contrast(p.fg, p.bg) >= 4.5 || Themes.bodyExempt.contains(p.name), "\(p.name): fg/bg \(Style.contrast(p.fg, p.bg))")
@@ -215,6 +228,7 @@ func themeSelfTest() {
 
     themePickerSelfTest()
     themeRepaintSelfTest()
+    themeFilesSelfTest()
     print("theme selftest ok")
 }
 

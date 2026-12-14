@@ -61,6 +61,18 @@ Search needs [ripgrep](https://github.com/BurntSushi/ripgrep) (`brew install rip
 
 A folder must be trusted before lide starts a language server in it.
 
+### Themes
+
+Pick a dark and a light theme in Settings > Appearance, or with the command palette ("Theme…"). lide uses the one that matches the macOS appearance.
+
+To add themes, put files in `~/.config/lide/themes` (Settings > Appearance > Open Themes Folder):
+
+- `.json`: a Zed theme family (`{"themes": [{"name", "appearance", "style"}]}`)
+- `.yaml` / `.yml`: a Base16 or Base24 scheme (tinted-theming)
+- `.toml`: a Helix theme. `inherits` works only when it names a built-in theme, such as `onedark` or `dracula`.
+
+lide reloads when a file in the folder changes. Colors a file leaves out come from One Dark or One Light. A file that can't be read is skipped, and Settings > Appearance shows why. Files over 1 MB are skipped.
+
 ## Build from source
 
 Needs Xcode 16 or later (Swift 6).

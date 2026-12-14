@@ -40,6 +40,7 @@ final class SettingsWindow: NSObject, NSTableViewDataSource, NSTableViewDelegate
     var onChange: () -> Void = {} // an editor or appearance setting changed
     var onThemeChange: () -> Void = {} // a theme pick changed: colors only, no font work
     var onEditServers: () -> Void = {}
+    var onOpenThemes: () -> Void = {}
     private(set) var window: NSWindow?
     private let sidebar = NSTableView()
     private let page = NSStackView()
@@ -149,6 +150,12 @@ final class SettingsWindow: NSObject, NSTableViewDataSource, NSTableViewDelegate
                 row("Light theme", "Colors when macOS is light.", themePopUp(dark: false)),
                 row("File Icons", "Icon set in the file tree.", icons),
             ])
+            let files = NSTextField(wrappingLabelWithString: Themes.fileErrors.isEmpty
+                ? "Add Zed (.json), Base16 (.yaml) or Helix (.toml) themes to ~/.config/lide/themes. They show in the lists above."
+                : "Theme files not used:\n" + Themes.fileErrors.joined(separator: "\n"))
+            files.preferredMaxLayoutWidth = 420
+            files.textColor = Themes.fileErrors.isEmpty ? .secondaryLabelColor : .systemRed
+            views += [files, NSStackView(views: [NSButton(title: "Open Themes Folder", target: self, action: #selector(openThemes)), NSView()])]
         case .servers: views += serverRows()
         }
         page.setViews(views, in: .top)
@@ -341,9 +348,10 @@ final class SettingsWindow: NSObject, NSTableViewDataSource, NSTableViewDelegate
     }
 
     @objc private func editServers() { onEditServers() }
+    @objc private func openThemes() { onOpenThemes() }
 
-    /// servers.json changed.
-    func refresh() { if window != nil && section == .servers { render() } }
+    /// servers.json or the theme files changed.
+    func refresh() { if window != nil && (section == .servers || section == .appearance) { render() } }
 
     @objc private func copyInstall(_ b: NSButton) {
         NSPasteboard.general.clearContents()
