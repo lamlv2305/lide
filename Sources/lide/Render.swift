@@ -3,13 +3,16 @@ import AppKit
 /// lide --render [--restricted] [--home] [--theme-dark <name>] [--theme-light <name>] <dir> <project> [file] (flags anywhere): build the real window offscreen (never shown, no Dock icon, no activation),
 /// write main-dark/main-light/palette-dark/commands-dark.png (+ diag/hover/completion when a language server answers) into dir, then exit.
 /// --home: home-dark/home-light.png (project as the recent folder), then home-opened-dark.png after clicking it.
+/// --folder <dir> (repeatable): add that folder to the window too.
 func renderMain(args: [String]) -> Never {
     let usage = "usage: lide --render [--restricted] [--home] [--theme-dark <name>] [--theme-light <name>] <dir> <project> [file]"
     var pos: [String] = []
     var picks: [String: String] = [:] // theme pref -> name, for this run only
+    var folders: [URL] = []
     var rest = args.dropFirst()[...]
     while let a = rest.popFirst() {
         if a == "--render" || a == "--restricted" || a == "--home" { continue }
+        if a == "--folder" { if let f = rest.popFirst() { folders.append(URL(fileURLWithPath: f).standardizedFileURL) }; continue }
         if a == "--theme-dark" || a == "--theme-light" {
             let dark = a == "--theme-dark"
             guard let n = rest.popFirst(), Themes.all.contains(where: { $0.name == n && $0.dark == dark }) else {
@@ -42,6 +45,7 @@ func renderMain(args: [String]) -> Never {
     d.openRoot(root)
     let restricted = args.contains("--restricted") // render a project nobody trusted: only restricted-dark.png
     if !restricted { LSPHub.trustForThisRun(root) } // a flag the user typed: trusted until exit, not saved
+    for f in folders { d.addFolder(f); if !restricted { LSPHub.trustForThisRun(f) } }
     d.git.refresh()
     if let file { d.editor.open(file.hasPrefix("/") ? URL(fileURLWithPath: file) : root.appendingPathComponent(file)) }
     d.window.setFrame(NSRect(x: 0, y: 0, width: 1280, height: 800), display: false)

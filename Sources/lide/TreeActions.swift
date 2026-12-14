@@ -17,11 +17,14 @@ extension AppDelegate {
             ActionItem("Open in Terminal") { openInTerminal(dir) },
         ]
         if isDir { items.append(ActionItem("Find in Folder…") { [weak self] in self?.findInFolder(url) }) }
-        if url.standardizedFileURL.path != search.root?.standardizedFileURL.path { // the project folder itself is not renamed or trashed from here
+        let isFolderRow = workspace.contains { $0.standardizedFileURL.path == url.standardizedFileURL.path }
+        if !isFolderRow { // an open folder itself is not renamed or trashed from here
             items += [.separator(),
                       ActionItem("Rename…") { [weak self] in self?.renameItem(url) },
                       ActionItem("Move to Trash") { [weak self] in self?.trashItem(url) }]
         }
+        items += [.separator(), ActionItem("Add Folder to Workspace…") { [weak self] in self?.addFolderToWorkspace(nil) }]
+        if isFolderRow && workspace.count > 1 { items.append(ActionItem("Remove Folder from Workspace") { [weak self] in self?.removeFolder(url) }) }
         return items
     }
 
@@ -126,9 +129,10 @@ func treeActionsSelfTest() {
 
     // menu: folders get Find in Folder, files do not; the project folder can't be renamed or trashed
     let titles = { (u: URL, dir: Bool) in d.treeMenuItems(u, isDir: dir).map(\.title).filter { !$0.isEmpty } }
-    precondition(titles(src, true) == ["New File…", "New Folder…", "Reveal in Finder", "Open in Terminal", "Find in Folder…", "Rename…", "Move to Trash"], "folder menu: \(titles(src, true))")
+    precondition(titles(src, true) == ["New File…", "New Folder…", "Reveal in Finder", "Open in Terminal", "Find in Folder…", "Rename…", "Move to Trash", "Add Folder to Workspace…"], "folder menu: \(titles(src, true))")
     precondition(!titles(src.appendingPathComponent("a.go"), false).contains("Find in Folder…"), "no Find in Folder on a file")
     precondition(!titles(tmp, true).contains("Rename…") && !titles(tmp, true).contains("Move to Trash"), "the project folder is not renamed or trashed")
+    precondition(!titles(tmp, true).contains("Remove Folder from Workspace"), "the only folder can't be removed")
 
     // new file: created, opened; bad names refused
     answers = ["b.go"]; d.newItem(in: src, folder: false)

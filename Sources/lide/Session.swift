@@ -116,6 +116,7 @@ struct Session: Codable, Equatable {
     var files: [String]
     var active: Int
     var carets: [Int]
+    var folders: [String]? = nil // folders added to this one's window (the workspace); nil in sessions saved before
 }
 
 extension AppDelegate {
@@ -145,7 +146,8 @@ extension AppDelegate {
         guard sessionDefaults != nil, let root = search.root else { return }
         let docs = editor.docs
         let s = Session(files: docs.map(\.url.path), active: docs.firstIndex { $0 === editor.current } ?? 0,
-                        carets: docs.map { $0.textView.selectedRange().location })
+                        carets: docs.map { $0.textView.selectedRange().location },
+                        folders: tree.roots.count > 1 ? tree.roots.dropFirst().map(\.url.path) : nil)
         var all = sessions
         all[root.path] = try? JSONEncoder().encode(s)
         sessions = all
@@ -262,6 +264,29 @@ func sessionSelfTest() {
     let three = app()
     three.open([proj])
     precondition(names(three) == ["a.go", "b.go"], "a deleted file is skipped")
+
+    // workspace: an added folder comes back with the first one; taking out the first makes the next one first
+    func paths(_ d: AppDelegate) -> [String] { d.workspace.map(\.standardizedFileURL.path) }
+    let p0 = proj.standardizedFileURL.path, p1 = other.standardizedFileURL.path
+    let w1 = app()
+    w1.open([proj])
+    w1.addFolder(other)
+    w1.addFolder(other) // twice: once
+    precondition(paths(w1) == [p0, p1] && LSPHub.shared.roots.map(\.standardizedFileURL.path) == [p0, p1], "two folders, servers know both: \(paths(w1))")
+    precondition(w1.tree.outline.numberOfRows >= 2 && w1.tree.isRoot(w1.tree.outline.item(atRow: 0)), "each folder is a top row")
+    w1.saveSession()
+    let w2 = app()
+    w2.open([proj])
+    precondition(paths(w2) == [p0, p1], "the added folder comes back with the first: \(paths(w2))")
+    w2.removeFolder(proj)
+    precondition(paths(w2) == [p1] && w2.search.root?.standardizedFileURL.path == p1, "first one out: the next is first")
+    w2.removeFolder(other)
+    precondition(paths(w2) == [p1], "the last folder stays")
+    w2.open([proj])
+    precondition(paths(w2) == [p0, p1], "proj's workspace was kept when it was left: \(paths(w2))")
+    w2.removeFolder(other)
+    precondition(paths(w2) == [p0], "a later folder out")
+    w2.saveSession() // proj alone again, for the checks below
 
     // recent folders: newest first, no repeats, a gone folder is dropped with a message
     three.open([other])

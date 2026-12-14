@@ -28,8 +28,10 @@ final class TreeCell: NSTableCellView {
 final class FileTree: NSObject, NSOutlineViewDataSource, NSOutlineViewDelegate, NSMenuDelegate {
     let outline = HoverOutline()
     let scroll: NSScrollView = OverlayScrollView()
-    let view = ExplorerPane() // header + scroll, the left pane
-    var root: Node?
+    let view = ExplorerPane() // the left pane
+    /// The open folders: each is a top row (a click folds it).
+    private(set) var roots: [Node] = []
+    var root: Node? { roots.first }
     var git: GitStatus?
     var onOpen: (URL) -> Void = { _ in }
     var menuItems: (URL, Bool) -> [NSMenuItem] = { _, _ in [] } // right-click: the clicked row, or the project folder
@@ -64,12 +66,39 @@ final class FileTree: NSObject, NSOutlineViewDataSource, NSOutlineViewDelegate, 
         refresh()
     }
 
-    func setRoot(_ url: URL) {
-        let r = Node(url, true)
-        root = r
-        view.project = url.lastPathComponent
+    func setRoot(_ url: URL) { setRoots([url]) }
+
+    /// Show these folders as top rows, each listed and expanded once its listing is in.
+    func setRoots(_ urls: [URL]) {
+        let rs = urls.map { Node($0, true) }
+        roots = rs
         outline.reloadData()
-        load(r) { [weak self] in if self?.root === r { self?.outline.reloadData() } }
+        for r in rs {
+            load(r) { [weak self] in
+                guard let self, self.roots.contains(where: { $0 === r }) else { return }
+                self.outline.reloadItem(r, reloadChildren: true)
+                self.outline.expandItem(r)
+            }
+        }
+    }
+    func isRoot(_ item: Any?) -> Bool { roots.contains { $0 === item as AnyObject } }
+
+    /// One more folder at the bottom; the others keep their expanded rows.
+    func addRoot(_ url: URL) {
+        let r = Node(url, true)
+        roots.append(r)
+        outline.insertItems(at: [roots.count - 1], inParent: nil)
+        load(r) { [weak self] in
+            guard let self, self.roots.contains(where: { $0 === r }) else { return }
+            self.outline.reloadItem(r, reloadChildren: true)
+            self.outline.expandItem(r)
+        }
+    }
+
+    func removeRoot(_ url: URL) {
+        guard let i = roots.firstIndex(where: { $0.url.standardizedFileURL.path == url.standardizedFileURL.path }) else { return }
+        roots.remove(at: i)
+        outline.removeItems(at: [i], inParent: nil)
     }
 
     /// List a folder on a background queue; then runs on main. A second call while loading does nothing.
@@ -96,22 +125,24 @@ final class FileTree: NSObject, NSOutlineViewDataSource, NSOutlineViewDelegate, 
 
     func outlineView(_ o: NSOutlineView, rowViewForItem item: Any) -> NSTableRowView? { let r = StyledRowView(); r.flat = true; return r }
 
-    private func node(_ item: Any?) -> Node? { (item as? Node) ?? root }
+
 
     // open/closed folder icon
     func outlineViewItemDidExpand(_ n: Notification) { if let item = n.userInfo?["NSObject"] { outline.reloadItem(item) } }
     func outlineViewItemDidCollapse(_ n: Notification) { if let item = n.userInfo?["NSObject"] { outline.reloadItem(item) } }
 
-    func outlineView(_ o: NSOutlineView, numberOfChildrenOfItem item: Any?) -> Int { node(item)?.children.count ?? 0 }
-    func outlineView(_ o: NSOutlineView, child index: Int, ofItem item: Any?) -> Any { node(item)!.children[index] }
+    func outlineView(_ o: NSOutlineView, numberOfChildrenOfItem item: Any?) -> Int { (item as? Node)?.children.count ?? roots.count }
+    func outlineView(_ o: NSOutlineView, child index: Int, ofItem item: Any?) -> Any { (item as? Node)?.children[index] ?? roots[index] }
     func outlineView(_ o: NSOutlineView, isItemExpandable item: Any) -> Bool { (item as! Node).isDir }
 
     func outlineView(_ o: NSOutlineView, viewFor col: NSTableColumn?, item: Any) -> NSView? {
         let n = item as! Node
         let id = NSUserInterfaceItemIdentifier("cell")
         let cell = o.makeView(withIdentifier: id, owner: nil) as? TreeCell ?? makeCell(id)
-        cell.textField?.stringValue = n.url.lastPathComponent
-        cell.imageView?.image = Icons.icon(for: n.url, isDir: n.isDir, expanded: n.isDir && o.isItemExpanded(n))
+        let top = isRoot(n) // a folder row: bold caps name, no icon, like VS Code's section header
+        cell.textField?.stringValue = top ? n.url.lastPathComponent.uppercased() : n.url.lastPathComponent
+        cell.textField?.font = top ? .systemFont(ofSize: 11, weight: .bold) : .systemFont(ofSize: 13)
+        cell.imageView?.image = top ? nil : Icons.icon(for: n.url, isDir: n.isDir, expanded: n.isDir && o.isItemExpanded(n))
         let st = git?.state(n.url, isDir: n.isDir)
         let ignored = git?.isIgnored(n.url) ?? false
         cell.textField?.textColor = st?.color ?? (ignored ? Style.dyn { $0.placeholder } : Style.dyn { $0.text })
@@ -152,7 +183,7 @@ final class FileTree: NSObject, NSOutlineViewDataSource, NSOutlineViewDelegate, 
         menu.removeAllItems()
         let row = outline.clickedRow
         if row >= 0, let n = outline.item(atRow: row) as? Node { menuItems(n.url, n.isDir).forEach(menu.addItem) }
-        else if let r = root { menuItems(r.url, true).forEach(menu.addItem) }
+        else if let r = root { menuItems(r.url, true).forEach(menu.addItem) } // empty space: the first folder
     }
 
     /// List dir again after a change made from lide (new, rename, trash). Expanded folders stay expanded.
@@ -162,7 +193,7 @@ final class FileTree: NSObject, NSOutlineViewDataSource, NSOutlineViewDelegate, 
             if n.url.standardizedFileURL.path == p { return n }
             return n.children.lazy.compactMap(find).first
         }
-        guard let r = root, let n = find(r), n.loaded, !n.loading else { return }
+        guard let n = roots.lazy.compactMap(find).first, n.loaded, !n.loading else { return }
         n.loading = true
         DispatchQueue.global(qos: .userInitiated).async {
             let fresh = Node.load(n.url)
@@ -171,7 +202,7 @@ final class FileTree: NSObject, NSOutlineViewDataSource, NSOutlineViewDelegate, 
                 let old = Dictionary(n.children.map { ($0.url.standardizedFileURL.path, $0) }, uniquingKeysWith: { a, _ in a })
                 n.children = fresh.map { f in old[f.url.standardizedFileURL.path].flatMap { $0.isDir == f.isDir ? $0 : nil } ?? f }
                 n.loading = false
-                self?.outline.reloadItem(n === self?.root ? nil : n, reloadChildren: true)
+                self?.outline.reloadItem(n, reloadChildren: true)
             }
         }
     }
@@ -191,32 +222,12 @@ final class FileTree: NSObject, NSOutlineViewDataSource, NSOutlineViewDelegate, 
     }
 }
 
-/// The left pane: the folder name as a section header (22px, a click folds the tree), then the tree. No "EXPLORER" title: the activity bar says it.
+/// The left pane: just the tree (each open folder is a top row of it).
 final class ExplorerPane: StyledView {
-    static let sectionH: CGFloat = 22
-    var project = "" { didSet { needsDisplay = true } }
-    var folded = false { didSet { content?.isHidden = folded; needsDisplay = true } }
     private var content: NSView?
-
     func add(_ v: NSView) { content = v; addSubview(v); needsLayout = true }
-
-    override func layout() {
-        super.layout()
-        let top = Self.sectionH
-        content?.frame = NSRect(x: 0, y: top, width: bounds.width, height: max(bounds.height - top, 0))
-    }
-
-    override func mouseDown(with e: NSEvent) {
-        if convert(e.locationInWindow, from: nil).y < Self.sectionH { folded.toggle() } else { super.mouseDown(with: e) }
-    }
-
-    override func draw(_ dirty: NSRect) {
-        let p = pal
-        p.panel.setFill(); bounds.fill()
-        let mid = Self.sectionH / 2
-        Style.symbol(folded ? "chevron.right" : "chevron.down", 9, p.text, weight: .semibold)?.draw(in: NSRect(x: 6, y: mid - 6, width: 12, height: 12))
-        Style.text(project.uppercased(), x: 20, midY: mid, font: .systemFont(ofSize: 11, weight: .bold), color: p.text, maxW: max(bounds.width - 28, 0))
-    }
+    override func layout() { super.layout(); content?.frame = bounds }
+    override func draw(_ dirty: NSRect) { pal.panel.setFill(); bounds.fill() }
 }
 
 /// Label drawn without font smoothing (grayscale antialiasing), like VS Code's lists: AppKit's smoothing makes light text on a dark panel look bold.
@@ -227,19 +238,3 @@ final class ThinLabel: NSTextField {
     }
 }
 
-/// A click on the folder header hides the tree; a second click shows it.
-func explorerFoldSelfTest() {
-    let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 300), styleMask: [.titled], backing: .buffered, defer: true)
-    let pane = ExplorerPane(frame: w.contentView!.bounds), tree = NSView()
-    w.contentView!.addSubview(pane)
-    pane.add(tree)
-    func click() {
-        let e = NSEvent.mouseEvent(with: .leftMouseDown, location: NSPoint(x: 50, y: 300 - ExplorerPane.sectionH / 2), modifierFlags: [], timestamp: 0,
-                                   windowNumber: w.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
-        pane.mouseDown(with: e)
-    }
-    click()
-    precondition(pane.folded && tree.isHidden, "header click folds the tree")
-    click()
-    precondition(!pane.folded && !tree.isHidden, "second click shows it again")
-}

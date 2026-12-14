@@ -399,21 +399,67 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         if NSApp.isRunning { window.makeKeyAndOrderFront(nil) }
     }
 
-    func openRoot(_ url: URL) {
+    func openRoot(_ url: URL, withFolders: Bool = true) {
+        if search.root?.path != url.path { saveSession() } // the folder being left, with its workspace, before the tree changes
         hideHome()
         tree.setRoot(url)
         window.title = url.lastPathComponent
         rootView.titleBar.project = tildePath(url.path)
         editor.crumbs.root = url
         if !headless { UserDefaults.standard.set(url.path, forKey: "lastRoot") } // --render and tests keep the user's
-        if search.root?.path != url.path { saveSession() } // the folder being left
         noteRecent(url)
         git.root = url
         search.root = url
         if NSApp.isRunning { git.refresh() } // at launch this waits until the window is up
         LSPHub.shared.reset(root: url)
         editor.docs.forEach { LSPHub.shared.attach($0) }
+        let folders = withFolders ? session(for: url)?.folders ?? [] : [] // read first: opening tabs saves the session
         if editor.docs.isEmpty { restoreSession(url) }
+        for p in folders where FileManager.default.fileExists(atPath: p) { addFolder(URL(fileURLWithPath: p)) } // its workspace
+    }
+
+    /// The open folders, the first one first (search, git and the session belong to it for now).
+    var workspace: [URL] { tree.roots.map(\.url) }
+
+    /// Add a folder to this window. It gets its own trust; every server restarts (none may keep a PATH that holds it).
+    func addFolder(_ url: URL) {
+        let u = url.standardizedFileURL
+        guard !workspace.contains(where: { $0.standardizedFileURL.path == u.path }) else { return }
+        if workspace.isEmpty { openRoot(u); return }
+        tree.addRoot(u)
+        foldersChanged()
+    }
+
+    /// Take a folder out of this window (its files stay open). The first one out: the next becomes first. The last one stays.
+    func removeFolder(_ url: URL) {
+        let p = url.standardizedFileURL.path
+        let rest = workspace.filter { $0.standardizedFileURL.path != p }
+        guard !rest.isEmpty, rest.count < workspace.count else { return }
+        if workspace.first?.standardizedFileURL.path == p {
+            openRoot(rest[0], withFolders: false) // the folders are these, not the ones saved with rest[0]
+            rest.dropFirst().forEach(addFolder)
+        } else {
+            tree.removeRoot(url)
+            foldersChanged()
+        }
+    }
+
+    private func foldersChanged() {
+        LSPHub.shared.reset(roots: workspace)
+        for d in editor.docs { d.lsp = nil; LSPHub.shared.attach(d) }
+        saveSession()
+        editor.emitStatus()
+    }
+
+    @objc func addFolderToWorkspace(_ sender: Any?) {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = true
+        panel.prompt = "Add"
+        panel.beginSheetModal(for: window) { r in
+            if r == .OK { panel.urls.forEach(self.addFolder) }
+        }
     }
 
     /// The activity bar's Git icon: changed files; a click opens one.
@@ -659,6 +705,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         sub("File", [
             item("Open File…", #selector(openFile(_:)), "o"),
             item("Open Folder…", #selector(openFolder(_:)), "o", [.command, .option]),
+            item("Add Folder to Workspace…", #selector(addFolderToWorkspace(_:)), ""),
             recent,
             item("Open Recent Folder…", #selector(openRecentPalette(_:)), "r", .control),
             .separator(),
