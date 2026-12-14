@@ -124,7 +124,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         settings.onThemeChange = { [weak self] in self?.themeChanged() }
         settings.onOpenThemes = { [weak self] in
             try? FileManager.default.createDirectory(at: Themes.fileDir, withIntermediateDirectories: true)
-            NSWorkspace.shared.open(Themes.fileDir)
+            var isDir: ObjCBool = false // never open a file or app that sits at that path
+            if FileManager.default.fileExists(atPath: Themes.fileDir.path, isDirectory: &isDir), isDir.boolValue {
+                NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: Themes.fileDir.path)
+            }
             self?.themeFolder?.watch() // the folder may be new
         }
         settings.onFound = { [weak self] in // servers installed since launch
@@ -468,12 +471,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     /// "Theme…": all themes, the highlighted one is shown live, Esc puts the saved one back, Enter saves it in its own (dark or light) slot.
     func showThemePicker() {
-        let cur = Style.pal(window.effectiveAppearance)
-        let theme = { [weak self] (i: Int) -> Pal? in self.flatMap { s in s.palettes.panel.shown.indices.contains(i) ? Themes.all[s.palettes.panel.shown[i].tag] : nil } }
+        let cur = Style.pal(window.effectiveAppearance), all = Themes.all // the rows index this list, even if theme files reload while it is open
+        let theme = { [weak self] (i: Int) -> Pal? in self.flatMap { s in s.palettes.panel.shown.indices.contains(i) ? all[s.palettes.panel.shown[i].tag] : nil } }
         palettes.show(in: rootView, placeholder: "Color theme…", items: Themes.rows,
                       onSelect: { [weak self] i in if let p = theme(i) { Themes.preview(p, current: cur); self?.themeChanged() } },
                       onClose: { [weak self] picked in if !picked { Themes.cancelPreview(); self?.themeChanged() } },
-                      preselect: Themes.all.firstIndex { $0.name == cur.name }) { [weak self] i in
+                      preselect: all.firstIndex { $0.name == cur.name }) { [weak self] i in
             guard let self, let p = theme(i) else { return }
             Themes.pick(p)
             self.themeChanged()

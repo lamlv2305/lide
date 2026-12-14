@@ -27,11 +27,13 @@ extension Themes {
         for f in files.prefix(maxFiles) {
             let url = dir.appendingPathComponent(f)
             do {
-                let attrs = try fm.attributesOfItem(atPath: url.resolvingSymlinksInPath().path)
-                guard attrs[.type] as? FileAttributeType == .typeRegular else { throw fail("not a regular file") }
-                guard (attrs[.size] as? Int ?? 0) <= maxFileBytes else { throw fail("larger than 1 MB") }
-                let h = try FileHandle(forReadingFrom: url)
-                defer { try? h.close() }
+                // O_NONBLOCK: a FIFO put here can't hang the open; fstat checks the file that was really opened
+                let fd = open(url.path, O_RDONLY | O_NONBLOCK)
+                guard fd >= 0 else { throw fail(String(cString: strerror(errno))) }
+                let h = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+                var st = stat()
+                guard fstat(fd, &st) == 0, st.st_mode & S_IFMT == S_IFREG else { throw fail("not a regular file") }
+                guard st.st_size <= maxFileBytes else { throw fail("larger than 1 MB") }
                 let data = try h.read(upToCount: maxFileBytes + 1) ?? Data()
                 guard data.count <= maxFileBytes else { throw fail("larger than 1 MB") }
                 for p in try parseFile(data, ext: (f as NSString).pathExtension.lowercased(), stem: (f as NSString).deletingPathExtension) {
@@ -79,8 +81,9 @@ extension Themes {
     }
 
     private static func name(_ s: String?) -> String? {
-        let n = s?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return n.isEmpty ? nil : String(n.prefix(80))
+        let scalars = (s ?? "").unicodeScalars.prefix(80).map { CharacterSet.controlCharacters.contains($0) || CharacterSet.newlines.contains($0) ? " " : $0 }
+        let n = String(String.UnicodeScalarView(scalars)).trimmingCharacters(in: .whitespaces)
+        return n.isEmpty ? nil : n
     }
 
     // MARK: Zed
@@ -119,7 +122,7 @@ extension Themes {
     /// tinted-theming scheme: `palette:` with base00..base0F, or the older flat `base00: "..."` keys. Only `key: value` lines are read.
     static func parseBase16(_ text: String, name stem: String) throws -> Pal {
         var kv: [String: String] = [:]
-        for (i, raw) in text.split(separator: "\n", omittingEmptySubsequences: false).enumerated() {
+        for (i, raw) in text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).enumerated() {
             let line = raw.trimmingCharacters(in: .whitespaces)
             if line.isEmpty || line.hasPrefix("#") || line == "---" || line == "..." { continue }
             guard let colon = line.firstIndex(of: ":") else {
@@ -212,7 +215,7 @@ enum TOML {
     static func parse(_ text: String) throws -> [String: Value] {
         var out: [String: Value] = [:], section = ""
         var pending = "", start = 0, depth = 0
-        for (i, raw) in text.split(separator: "\n", omittingEmptySubsequences: false).enumerated() {
+        for (i, raw) in text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).enumerated() {
             guard let (code, d) = scan(raw) else { throw ThemeFileError(reason: "line \(i + 1): a quote is not closed") }
             if pending.isEmpty { start = i + 1 }
             pending += (pending.isEmpty ? "" : " ") + code
@@ -349,9 +352,14 @@ final class ThemeFolder {
 
     func stop() { pending?.cancel(); watcher.stop() }
 
+    /// FSEvents reports real paths: compare with the folder's real path (~/.config may be a dotfiles symlink).
     private func isInside(_ path: String) -> Bool {
-        let p = path.hasPrefix("/private/") ? String(path.dropFirst(8)) : path // FSEvents reports real paths
-        return p == dir.path || p.hasPrefix(dir.path + "/")
+        func real(_ p: String) -> String { realpath(p, nil).map { defer { free($0) }; return String(cString: $0) } ?? p }
+        var d = dir, rest: [String] = [] // the folder may not exist yet: resolve its nearest parent that does
+        while !FileManager.default.fileExists(atPath: d.path) && d.path != "/" { rest.insert(d.lastPathComponent, at: 0); d = d.deletingLastPathComponent() }
+        let target = ([real(d.path)] + rest).joined(separator: "/")
+        let p = real(path)
+        return p == target || p.hasPrefix(target + "/") || path == target || path.hasPrefix(target + "/")
     }
 }
 
@@ -507,6 +515,12 @@ func themeFilesSelfTest() {
         do { _ = try parse(s, ext); preconditionFailure("broken \(ext) is an error: \(s)") } catch let e as ThemeFileError { precondition(!e.reason.isEmpty, "a reason") } catch { preconditionFailure("\(error)") }
     }
     precondition((try? Themes.parseFile(Data([0xff, 0xfe, 0x00]), ext: "toml", stem: "x")) == nil, "not UTF-8")
+    for (s, ext) in [(base16Fixture, "yaml"), (helixFixture, "toml")] {
+        precondition((try? parse(s.replacingOccurrences(of: "\n", with: "\r\n"), ext))?.first != nil, "\(ext) with CRLF line ends")
+    }
+    let longName = "e" + String(repeating: "\u{301}", count: 5000) + "\\nx" // JSON escape: a newline in the name
+    let named = try? parse("{\"themes\": [{\"name\": \"\(longName)\", \"appearance\": \"dark\"}]}", "json")
+    precondition(named?.first.map { $0.name.unicodeScalars.count <= 80 && !$0.name.contains("\n") } == true, "names are capped and one line")
     // every cut of each fixture: a theme or an error, nothing else (debug builds trap on bad indexes)
     for (s, ext) in [(zedFixture, "json"), (base16Fixture, "yaml"), (base16FlatFixture, "yaml"), (helixFixture, "toml")] {
         let cs = Array(s)

@@ -152,7 +152,7 @@ final class SettingsWindow: NSObject, NSTableViewDataSource, NSTableViewDelegate
             ])
             let files = NSTextField(wrappingLabelWithString: Themes.fileErrors.isEmpty
                 ? "Add Zed (.json), Base16 (.yaml) or Helix (.toml) themes to ~/.config/lide/themes. They show in the lists above."
-                : "Theme files not used:\n" + Themes.fileErrors.joined(separator: "\n"))
+                : "Theme files not used:\n" + Themes.fileErrors.prefix(10).joined(separator: "\n") + (Themes.fileErrors.count > 10 ? "\nand \(Themes.fileErrors.count - 10) more" : ""))
             files.preferredMaxLayoutWidth = 420
             files.textColor = Themes.fileErrors.isEmpty ? .secondaryLabelColor : .systemRed
             views += [files, NSStackView(views: [NSButton(title: "Open Themes Folder", target: self, action: #selector(openThemes)), NSView()])]

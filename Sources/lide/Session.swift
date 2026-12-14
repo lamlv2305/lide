@@ -26,6 +26,8 @@ final class DiskWatcher {
         stream = s
     }
 
+    deinit { stop() } // the stream holds an unretained pointer to self
+
     func stop() {
         guard let s = stream else { return }
         FSEventStreamStop(s); FSEventStreamInvalidate(s); FSEventStreamRelease(s)
