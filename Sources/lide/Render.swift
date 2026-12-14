@@ -1,14 +1,15 @@
 import AppKit
 
-/// lide --render [--restricted] [--theme-dark <name>] [--theme-light <name>] <dir> <project> [file] (flags anywhere): build the real window offscreen (never shown, no Dock icon, no activation),
+/// lide --render [--restricted] [--home] [--theme-dark <name>] [--theme-light <name>] <dir> <project> [file] (flags anywhere): build the real window offscreen (never shown, no Dock icon, no activation),
 /// write main-dark/main-light/palette-dark/commands-dark.png (+ diag/hover/completion when a language server answers) into dir, then exit.
+/// --home: home-dark/home-light.png (project as the recent folder), then home-opened-dark.png after clicking it.
 func renderMain(args: [String]) -> Never {
-    let usage = "usage: lide --render [--restricted] [--theme-dark <name>] [--theme-light <name>] <dir> <project> [file]"
+    let usage = "usage: lide --render [--restricted] [--home] [--theme-dark <name>] [--theme-light <name>] <dir> <project> [file]"
     var pos: [String] = []
     var picks: [String: String] = [:] // theme pref -> name, for this run only
     var rest = args.dropFirst()[...]
     while let a = rest.popFirst() {
-        if a == "--render" || a == "--restricted" { continue }
+        if a == "--render" || a == "--restricted" || a == "--home" { continue }
         if a == "--theme-dark" || a == "--theme-light" {
             let dark = a == "--theme-dark"
             guard let n = rest.popFirst(), Themes.all.contains(where: { $0.name == n && $0.dark == dark }) else {
@@ -37,6 +38,7 @@ func renderMain(args: [String]) -> Never {
     d.buildWindow()
     let root = URL(fileURLWithPath: project).standardizedFileURL
     LSPHub.shared.resolvePath()
+    if args.contains("--home") { renderHome(d, root: root, dir: dir) }
     d.openRoot(root)
     let restricted = args.contains("--restricted") // render a project nobody trusted: only restricted-dark.png
     if !restricted { LSPHub.trustForThisRun(root) } // a flag the user typed: trusted until exit, not saved
@@ -125,5 +127,33 @@ func renderMain(args: [String]) -> Never {
         }
         print("skipped diag/hover/completion shots: \(why)")
     }
+    exit(0)
+}
+
+/// --render --home: the home screen with the project as its one recent folder, then the window after clicking that row.
+private func renderHome(_ d: AppDelegate, root: URL, dir: String) -> Never {
+    let suite = "lide-render-home-\(getpid())"
+    let defaults = UserDefaults(suiteName: suite)!
+    defaults.set([root.path], forKey: "recentRoots")
+    d.sessionDefaults = defaults // after headless = true, whose didSet clears it
+    d.window.setFrame(NSRect(x: 0, y: 0, width: 1200, height: 800), display: false)
+    d.showHome()
+    func shot(_ name: String, dark: Bool) {
+        d.window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+        guard let v = d.window.contentView?.superview else { return }
+        v.layoutSubtreeIfNeeded()
+        guard let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) else { return }
+        v.cacheDisplay(in: v.bounds, to: rep)
+        try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: dir + "/" + name))
+        print("wrote", dir + "/" + name)
+    }
+    shot("home-dark.png", dark: true)
+    shot("home-light.png", dark: false)
+    d.rootView.home.recent.first?.action?()
+    RunLoop.main.run(until: Date().addingTimeInterval(1.5)) // tree listing
+    shot("home-opened-dark.png", dark: true)
+    defaults.removePersistentDomain(forName: suite)
     exit(0)
 }

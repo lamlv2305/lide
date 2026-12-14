@@ -34,17 +34,21 @@ final class ChromeSplit: NSSplitView {
 
 /// Title bar on top, project panel | editor in the middle, status bar at the bottom.
 final class RootView: StyledView {
-    let titleBar = TitleBar(), split = ChromeSplit(), status = StatusBar()
+    let titleBar = TitleBar(), split = ChromeSplit(), status = StatusBar(), home = HomeView()
     override init(frame: NSRect) {
         super.init(frame: frame)
         split.isVertical = true
         split.dividerStyle = .thin
         split.setHoldingPriority(.defaultHigh, forSubviewAt: 0) // the panel keeps its width on resize
-        for v in [split, titleBar, status] as [NSView] { addSubview(v) }
+        home.isHidden = true
+        for v in [split, home, titleBar, status] as [NSView] { addSubview(v) }
         registerForDraggedTypes([.fileURL])
     }
     required init?(coder: NSCoder) { fatalError() }
     private var placed = false
+
+    /// The home screen takes the place of the split.
+    func setHome(_ on: Bool) { home.isHidden = !on; split.isHidden = on; needsLayout = true }
 
     var onDropFiles: (([URL]) -> Void)?
     static func fileURLs(_ pb: NSPasteboard) -> [URL] {
@@ -63,6 +67,7 @@ final class RootView: StyledView {
         titleBar.frame = NSRect(x: 0, y: 0, width: bounds.width, height: t)
         status.frame = NSRect(x: 0, y: bounds.height - s, width: bounds.width, height: s)
         split.frame = NSRect(x: 0, y: t, width: bounds.width, height: max(bounds.height - t - s, 0))
+        home.frame = split.frame
         if !placed && split.frame.width > 400 { placed = true; DispatchQueue.main.async { self.split.setPosition(260, ofDividerAt: 0) } }
     }
 }

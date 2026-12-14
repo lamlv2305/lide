@@ -179,7 +179,7 @@ extension AppDelegate {
 
     @objc func openRecentItem(_ sender: NSMenuItem) { (sender.representedObject as? String).map(openRecent) }
 
-    @objc func clearRecent(_ sender: Any?) { sessionDefaults?.removeObject(forKey: "recentRoots"); sessionDefaults?.removeObject(forKey: "sessions") }
+    @objc func clearRecent(_ sender: Any?) { sessionDefaults?.removeObject(forKey: "recentRoots"); sessionDefaults?.removeObject(forKey: "sessions"); refreshHome() }
 
     func openRecent(_ path: String) {
         guard FileManager.default.fileExists(atPath: path) else {

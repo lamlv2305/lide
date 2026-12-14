@@ -1396,6 +1396,7 @@ func editorUISelfTest() {
     openSelfTest()
     editCommandsSelfTest()
     sessionSelfTest()
+    homeSelfTest()
     lspFeaturesSelfTest()
     selectionSelfTest()
     replaceInFilesSelfTest()

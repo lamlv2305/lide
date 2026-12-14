@@ -100,7 +100,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         window.contentView = rootView
         rootView.split.setPosition(260, ofDividerAt: 0)
         tree.onOpen = { [weak self] url in self?.editor.open(url) }
-        editor.onTabs = { [weak self] in self?.saveSession() }
+        editor.onTabs = { [weak self] in
+            guard let self else { return }
+            self.saveSession()
+            if self.editor.current != nil { self.hideHome() } // a document opened without a folder (servers.json)
+        }
         tree.git = git
         settings.onChange = { [weak self] in self?.editor.applyFont(); self?.tree.refresh() }
         settings.onThemeChange = { [weak self] in self?.themeChanged() }
@@ -162,16 +166,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             let ms = Int(Date().timeIntervalSince(processStartTime()) * 1000)
             FileHandle.standardError.write("lide: first window after \(ms) ms\n".data(using: .utf8)!)
         }
-        // lide [folder | file …], or Finder/Dock opens; none: reopen last folder, else ask
+        // lide [folder | file …], or Finder/Dock opens; none: reopen last folder, else the home screen
         let argURLs = args.dropFirst().filter { !$0.hasPrefix("-") && FileManager.default.fileExists(atPath: $0) }.map { URL(fileURLWithPath: $0) }
-        if !(launchURLs + argURLs).isEmpty {
-            open(launchURLs + argURLs)
-        } else if let last = UserDefaults.standard.string(forKey: "lastRoot"),
-                  FileManager.default.fileExists(atPath: last) {
-            openRoot(URL(fileURLWithPath: last))
-        } else {
-            DispatchQueue.main.async { self.openFolder(nil) }
-        }
+        applyLaunch(launchURLs + argURLs)
         trace("file visible")
         DispatchQueue.main.async { LSPHub.shared.resolvePath(); self.git.refresh() } // after the window and file are up
         if args.contains("--snap") { // tests: write the window number for a screenshot, then quit
@@ -365,6 +362,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     func openRoot(_ url: URL) {
+        hideHome()
         tree.setRoot(url)
         window.title = url.lastPathComponent
         rootView.titleBar.project = url.lastPathComponent
