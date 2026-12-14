@@ -358,7 +358,7 @@ extension EditorArea {
         let col = ch <= 10_000 ? Indent.column(d.ns, from: lineStart, to: caret, tab: Prefs.tabSize) : ch
         let sel = d.textView.selectedRanges.map(\.rangeValue)
         return StatusInfo(errors: d.diagCounts.errors, warnings: d.diagCounts.warnings, line: (p["line"] ?? 0) + 1, col: col + 1,
-                          lang: d.langName, lsp: lsp, lspLook: look,
+                          lang: d.viewer.map { Viewer.info($0, d.url) } ?? d.langName, lsp: lsp, lspLook: look,
                           selected: sel.reduce(0) { $0 + $1.length }, cursors: sel.count + ((d.textView as? EditorTextView)?.extraCarets.count ?? 0),
                           indent: d.usesTabs ? "Tab Size: \(Prefs.tabSize)" : "Spaces: \(d.indentStep)",
                           encoding: d.hasBOM ? "UTF-8 with BOM" : "UTF-8", eol: d.crlf ? "CRLF" : "LF")
@@ -1416,6 +1416,7 @@ func editorUISelfTest() {
     selectionSelfTest()
     replaceInFilesSelfTest()
     scrollSelfTest()
+    viewerSelfTest()
     trustStatusSelfTest()
     print("editor ui selftest ok")
 }

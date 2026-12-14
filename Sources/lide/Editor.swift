@@ -49,6 +49,7 @@ final class Doc: NSObject, NSTextStorageDelegate {
     var indentOverride: (tabs: Bool, step: Int)? // picked in the status bar; beats detection and settings
     var expectedLines = 0 // streamed files: line count guessed from the first chunk, so the gutter is wide enough at once
     var readOnlyReason: String? // not valid UTF-8, read error, over the size cap: shown, never edited or saved
+    var viewer: NSView? // an image or PDF: shown instead of the text view
     var onDisk: DiskStamp? // size and mtime when the file was opened (or last saved): save asks if the disk moved on
     var diskAsked: DiskStamp? // a change on disk the user chose to ignore: not asked again
     let syntax = SyntaxState()
@@ -416,7 +417,7 @@ final class EditorArea: NSObject, NSTextViewDelegate {
     let tabBar = TabBar()
     let findBar = FindBar()
     let crumbs = Breadcrumbs()
-    private let host = NSView()
+    let host = NSView() // holds the shown tab's view
     private(set) var docs: [Doc] = []
     var gitState: (URL) -> GitState? = { _ in nil }
     var onSaved: () -> Void = {}
@@ -472,6 +473,16 @@ final class EditorArea: NSObject, NSTextViewDelegate {
         guard case .success(let (fh, stamp)) = opened else {
             if case .failure(let err) = opened { alert(err.message(url.lastPathComponent)) }
             return nil
+        }
+        if let v = Viewer.make(url) { // a picture, not text: no load, syntax, server or git bars
+            try? fh.close()
+            let d = Doc(url: url, text: "")
+            d.viewer = v
+            d.markReadOnly("an image")
+            d.onDisk = stamp
+            docs.append(d)
+            if show { self.show(d) } else { updateTabs() }
+            return d
         }
         let size = stamp.size
         // first chunk now (the rest streams in). Plain reads, not mmap: a file that changes while loading cannot crash us.
@@ -598,6 +609,17 @@ final class EditorArea: NSObject, NSTextViewDelegate {
     func show(_ d: Doc) {
         if current !== d { closePopups() }
         host.subviews.forEach { $0.removeFromSuperview() }
+        if let v = d.viewer {
+            v.frame = host.bounds
+            v.autoresizingMask = [.width, .height]
+            host.addSubview(v)
+            ((v as? NSScrollView)?.documentView)?.frame = NSRect(origin: .zero, size: (v as! NSScrollView).contentSize)
+            current = d
+            v.window?.makeFirstResponder(v)
+            updateTabs()
+            docShown(d)
+            return
+        }
         d.scroll.frame = host.bounds
         d.scroll.autoresizingMask = [.width, .height]
         host.addSubview(d.scroll)
