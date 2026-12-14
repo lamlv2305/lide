@@ -42,7 +42,7 @@ One coder, two tasks in order (same files: Style.swift, main.swift).
 | 9 pickers filtered | t2 |
 
 ## Status board
-- [ ] t1 theme model + built-ins + repaint - merged <sha>
+- [x] t1 theme model + built-ins + repaint - merged deea22c (selftest ok)
 - [ ] t2 pickers (Settings + palette) - merged <sha>
 - [ ] security-reviewer: skipped? (no risk area: no deps, no I/O in phase 1) - decide at Gate
 - [ ] verifier: all phase 1 Done checks PASS

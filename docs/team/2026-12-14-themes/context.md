@@ -3,6 +3,13 @@
 Read this first. Open other code only when this brief does not answer your question.
 Spec: spec.md (same folder). Repo: lide, a macOS AppKit editor in Swift. No SPM dependencies (keep it that way).
 
+## Merged so far (t1, deea22c)
+- Sources/lide/UI/Themes.swift: `Themes.all` (14 Pals), `Themes.dark` / `Themes.light` (pref setters -> Style.picks.reload()), `Themes.named(_:dark:)`, `restyleViews(in:)`, `themeSelfTest()`.
+- Style.swift: `Pal.name`, `Style.picks` (cached, reloads on UserDefaults change), `Style.preview: Pal?` (wins in pal()).
+- `AppDelegate.themeChanged()` (main.swift) repaints all; NOTHING calls it on a pref change yet: t2 must call it after setting Themes.dark/light or Style.preview.
+- --render accepts `--theme-dark <name>` / `--theme-light <name>`.
+- Coder worktrees start from `main`, not feat/themes: first `git merge feat/themes` in your worktree.
+
 ## Commands
 - Build + all self tests: `swift build 2>&1 | tail -20 && .build/debug/lide --selftest 2>&1 | tail -20` -> ends with "selftest ok" lines, exit 0.
 - Release (what CI runs): `swift build -c release && .build/release/lide --selftest`. A release build traps silently; use the debug build to see which precondition failed.
