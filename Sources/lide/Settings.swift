@@ -38,6 +38,7 @@ final class SettingsWindow: NSObject, NSTableViewDataSource, NSTableViewDelegate
 
     var onFound: () -> Void = {}
     var onChange: () -> Void = {} // an editor or appearance setting changed
+    var onThemeChange: () -> Void = {} // a theme pick changed: colors only, no font work
     var onEditServers: () -> Void = {}
     private(set) var window: NSWindow?
     private let sidebar = NSTableView()
@@ -143,7 +144,11 @@ final class SettingsWindow: NSObject, NSTableViewDataSource, NSTableViewDelegate
         case .editor: views += editorRows()
         case .appearance:
             let icons = segmented(IconTheme.allCases.map(\.rawValue), IconTheme.allCases.firstIndex(of: Icons.theme) ?? 0, #selector(iconsChanged))
-            views += rows([row("File Icons", "Icon set in the file tree.", icons)])
+            views += rows([
+                row("Dark theme", "Colors when macOS is dark.", themePopUp(dark: true)),
+                row("Light theme", "Colors when macOS is light.", themePopUp(dark: false)),
+                row("File Icons", "Icon set in the file tree.", icons),
+            ])
         case .servers: views += serverRows()
         }
         page.setViews(views, in: .top)
@@ -275,6 +280,16 @@ final class SettingsWindow: NSObject, NSTableViewDataSource, NSTableViewDelegate
         return r
     }
 
+    private func themePopUp(dark: Bool) -> NSPopUpButton {
+        let p = NSPopUpButton()
+        p.addItems(withTitles: Themes.names(dark: dark))
+        p.selectItem(withTitle: (dark ? Themes.dark : Themes.light))
+        p.tag = dark ? 1 : 0
+        p.target = self
+        p.action = #selector(themeChanged)
+        return p
+    }
+
     private func segmented(_ labels: [String], _ selected: Int, _ action: Selector) -> NSSegmentedControl {
         let c = NSSegmentedControl(labels: labels, trackingMode: .selectOne, target: self, action: action)
         c.selectedSegment = selected
@@ -305,6 +320,12 @@ final class SettingsWindow: NSObject, NSTableViewDataSource, NSTableViewDelegate
     @objc private func spacesChanged(_ s: NSSwitch) { apply { Prefs.insertSpaces = s.state == .on } }
     @objc private func detectChanged(_ s: NSSwitch) { apply { Prefs.detectIndentation = s.state == .on } }
     @objc private func guidesChanged(_ s: NSSwitch) { apply { Prefs.indentGuides = s.state == .on } }
+    @objc private func themeChanged(_ p: NSPopUpButton) {
+        guard let n = p.titleOfSelectedItem else { return }
+        if p.tag == 1 { Themes.dark = n } else { Themes.light = n }
+        onThemeChange()
+        render()
+    }
     @objc private func iconsChanged(_ c: NSSegmentedControl) { apply { Icons.theme = IconTheme.allCases[c.selectedSegment] } }
 
     @objc private func recheck() {

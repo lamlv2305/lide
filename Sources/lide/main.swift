@@ -103,6 +103,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         editor.onTabs = { [weak self] in self?.saveSession() }
         tree.git = git
         settings.onChange = { [weak self] in self?.editor.applyFont(); self?.tree.refresh() }
+        settings.onThemeChange = { [weak self] in self?.themeChanged() }
         settings.onFound = { [weak self] in // servers installed since launch
             self?.editor.docs.filter { $0.lsp == nil && !$0.large && $0.readOnlyReason == nil }.forEach { LSPHub.shared.attach($0) }
         }
@@ -448,11 +449,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         if !LSPHub.trust(root) { alert("Can't trust this folder. lide refuses \"/\", your home folder and its parents, top-level folders like /Volumes, /tmp and /opt, a whole disk (/Volumes/<disk>), and ~/Downloads, ~/Desktop and ~/Documents themselves. Open a project folder inside them instead.") }
     }
 
+    /// "Theme…": all themes, the highlighted one is shown live, Esc puts the saved one back, Enter saves it in its own (dark or light) slot.
+    func showThemePicker() {
+        let cur = Style.pal(window.effectiveAppearance)
+        let theme = { [weak self] (i: Int) -> Pal? in self.flatMap { s in s.palettes.panel.shown.indices.contains(i) ? Themes.all[s.palettes.panel.shown[i].tag] : nil } }
+        palettes.show(in: rootView, placeholder: "Color theme…", items: Themes.rows,
+                      onSelect: { [weak self] i in if let p = theme(i) { Themes.preview(p, current: cur); self?.themeChanged() } },
+                      onClose: { [weak self] picked in if !picked { Themes.cancelPreview(); self?.themeChanged() } },
+                      preselect: Themes.all.firstIndex { $0.name == cur.name }) { [weak self] i in
+            guard let self, let p = theme(i) else { return }
+            Themes.pick(p)
+            self.themeChanged()
+            if p.dark != cur.dark { self.rootView.status.flash("Saved as \(p.dark ? "dark" : "light") theme") }
+        }
+    }
+
     /// Editor section of the command palette. Hints match the key handling in EditorUI.
     func setupEditorCommands() {
         let e = editor
         extraCommands = [
             ("Workspace: Trust Folder", "", { [weak self] in self?.trustWorkspace() }),
+            ("Theme…", "", { [weak self] in self?.showThemePicker() }),
             ("Editor: Find", "⌘F", { e.showFind() }),
             ("Editor: Find Next", "⌘G", { e.findNext() }),
             ("Editor: Find Previous", "⇧⌘G", { e.findPrevious() }),

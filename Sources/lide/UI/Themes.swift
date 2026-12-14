@@ -20,6 +20,21 @@ enum Themes {
         set { UserDefaults.standard.set(newValue, forKey: "themeLight"); Style.picks.reload() }
     }
 
+    static func names(dark: Bool) -> [String] { all.filter { $0.dark == dark }.map(\.name) }
+
+    /// Picker rows: every theme, with its kind as the hint. tag = index in `all`.
+    static var rows: [ListRow] { all.enumerated().map { ListRow(title: $1.name, hint: $1.dark ? "dark" : "light", tag: $0) } }
+
+    /// Shows `p` without saving it (nothing to show when it is already the current theme).
+    static func preview(_ p: Pal, current: Pal) { Style.preview = p.name == current.name ? nil : p }
+    static func cancelPreview() { Style.preview = nil }
+
+    /// Saves the theme in its own slot and ends any preview.
+    static func pick(_ p: Pal) {
+        if p.dark { dark = p.name } else { light = p.name }
+        Style.preview = nil
+    }
+
     /// The theme with this name for the dark or light slot; the default when the name is unknown or belongs to the other slot.
     static func named(_ name: String?, dark: Bool) -> Pal {
         all.first { $0.name == name && $0.dark == dark } ?? (dark ? Style.oneDark : Style.oneLight)
@@ -198,8 +213,58 @@ func themeSelfTest() {
     precondition(Style.pal(dk).name == "Monokai" && Style.pal(lt).name == "Monokai", "preview wins")
     Style.preview = nil
 
+    themePickerSelfTest()
     themeRepaintSelfTest()
     print("theme selftest ok")
+}
+
+/// The picker's lists, preview, cancel and pick, without a window.
+private func themePickerSelfTest() {
+    let d = UserDefaults.standard
+    d.removeObject(forKey: "themeDark"); d.removeObject(forKey: "themeLight")
+    defer { d.removeObject(forKey: "themeDark"); d.removeObject(forKey: "themeLight"); Style.preview = nil }
+    let dk = NSAppearance(named: .darkAqua)
+    let (dn, ln) = (Themes.names(dark: true), Themes.names(dark: false))
+    precondition(dn.count + ln.count == 14 && !dn.isEmpty && !ln.isEmpty, "dark and light lists split all themes")
+    precondition(dn.allSatisfy { Themes.named($0, dark: true).name == $0 }, "the dark list holds only dark themes")
+    precondition(ln.allSatisfy { Themes.named($0, dark: false).name == $0 }, "the light list holds only light themes")
+    precondition(Themes.rows.count == 14 && Themes.rows.allSatisfy { Themes.all[$0.tag].name == $0.title && $0.hint == (Themes.all[$0.tag].dark ? "dark" : "light") }, "picker rows")
+
+    Themes.preview(Themes.dracula, current: Style.pal(dk))
+    precondition(Style.pal(dk).name == "Dracula", "preview shows the theme")
+    Themes.cancelPreview()
+    precondition(Style.pal(dk).name == "One Dark" && d.string(forKey: "themeDark") == nil, "cancel goes back, nothing saved")
+    Themes.preview(Style.oneDark, current: Style.pal(dk))
+    precondition(Style.preview == nil, "previewing the current theme needs no preview")
+
+    Themes.preview(Themes.solarizedLight, current: Style.pal(dk))
+    Themes.pick(Themes.solarizedLight)
+    precondition(Themes.light == "Solarized Light" && Themes.dark == "One Dark" && Style.preview == nil, "a light theme is saved as the light pick, preview ends")
+    Themes.pick(Themes.nord)
+    precondition(Themes.dark == "Nord" && Themes.light == "Solarized Light" && Style.pal(dk).name == "Nord", "a dark theme is saved as the dark pick")
+
+    // palette host: every way out ends the preview, and a pick is saved before onClose runs
+    let host = PaletteHost(), root = NSView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
+    var events: [String] = [], selected: [Int] = []
+    func open(pick: @escaping (Int) -> Void = { _ in }) {
+        host.show(in: root, placeholder: "t", items: Themes.rows, onSelect: { selected.append($0) },
+                  onClose: { picked in events.append(picked ? "close picked" : "close"); if !picked { Themes.cancelPreview() } }, preselect: 1, onPick: pick)
+    }
+    open()
+    precondition(selected == [1], "preselect reports the row: \(selected)")
+    host.panel.select(3)
+    precondition(selected == [1, 3], "moving the highlight reports the row: \(selected)")
+    Style.preview = Themes.monokai
+    host.show(in: root, placeholder: "other", items: [ListRow(title: "x")]) { _ in } // replaces the open palette
+    precondition(Style.preview == nil && events == ["close"], "show() over an open preview ends it: \(events)")
+    precondition(selected == [1, 3], "the new palette does not report to the old owner")
+    Style.preview = Themes.monokai
+    open(); host.hide()
+    precondition(Style.preview == nil && events == ["close", "close"], "hide() ends the preview: \(events)")
+    Style.preview = Themes.monokai
+    open { _ in events.append("pick"); Themes.pick(Themes.dracula) }
+    host.panel.onPick(0)
+    precondition(events.suffix(2) == ["pick", "close picked"] && Themes.dark == "Dracula" && Style.preview == nil, "pick saves, then closes: \(events)")
 }
 
 /// A theme switch with no appearance change repaints colors that were written as fixed attributes, and restyles views.
