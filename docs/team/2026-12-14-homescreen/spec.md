@@ -24,7 +24,8 @@ The user wants a VS Code-like home screen instead, so lide opens without forcing
 ## Done checks
 1. `swift build 2>&1 | tail -5` -> builds; `.build/debug/lide --selftest` -> exit 0, includes a home screen selftest line.
 2. Selftest: with no args and no lastRoot, startup decides "home" (not open-folder); with a valid lastRoot it decides "reopen"; with a file arg it decides "open".
-3. Render: `lide --render <dir>` with no project (or a --home option) -> PNG shows the home screen with Start, Recent, Shortcuts; no sheet.
+3. Render: `lide --render --home <dir> <anyproject>` -> <dir>/home-dark.png and home-light.png show Start, Recent, Shortcuts; no sheet.
 4. Clicking a Recent entry (or a selftest calling its action) opens that folder and the home screen is gone.
 5. Shortcut labels match the menu's key equivalents (selftest compares).
-6. Switching theme with the home screen visible repaints it (selftest or render with --theme-dark).
+6. `lide --render --home --theme-dark Dracula <dir> <anyproject>` -> home-dark.png background #282a36, buttons follow the theme.
+7. Opening a file from Settings (Edit servers.json) while home is up shows the file; home is gone (selftest).
