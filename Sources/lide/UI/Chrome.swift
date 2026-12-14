@@ -82,14 +82,16 @@ final class RootView: StyledView {
 /// Zed-like row: rounded selected row and a hover tint. Used by the project panel and the search list.
 final class StyledRowView: NSTableRowView {
     var hover = false { didSet { if hover != oldValue { needsDisplay = true } } }
+    var flat = false // VS Code explorer: full-width rows, no rounding
+    private func shape() -> NSBezierPath { flat ? NSBezierPath(rect: bounds) : NSBezierPath(roundedRect: bounds.insetBy(dx: 4, dy: 1), xRadius: 4, yRadius: 4) }
     override var isEmphasized: Bool { get { false } set {} }
     private var pal: Pal { Style.pal(effectiveAppearance) }
     override func drawBackground(in r: NSRect) {
         guard hover, !isSelected else { return }
-        pal.hover.setFill(); NSBezierPath(roundedRect: bounds.insetBy(dx: 4, dy: 1), xRadius: 4, yRadius: 4).fill()
+        pal.hover.setFill(); shape().fill()
     }
     override func drawSelection(in r: NSRect) {
-        pal.selectedRow.setFill(); NSBezierPath(roundedRect: bounds.insetBy(dx: 4, dy: 1), xRadius: 4, yRadius: 4).fill()
+        pal.selectedRow.setFill(); shape().fill()
     }
 }
 

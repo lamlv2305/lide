@@ -111,7 +111,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             DispatchQueue.main.async { self?.themeChanged() }
         }
         if !headless { window.center(); window.setFrameAutosaveName("main") }
-        rootView.split.addArrangedSubview(tree.scroll)
+        rootView.split.addArrangedSubview(tree.view)
         rootView.split.addArrangedSubview(editor.view)
         window.contentView = rootView
         rootView.split.setPosition(260, ofDividerAt: 0)

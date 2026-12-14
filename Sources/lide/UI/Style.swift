@@ -91,7 +91,7 @@ enum Style {
     static let uiSmall = NSFont.systemFont(ofSize: 12)
     static let mono = NSFont.monospacedSystemFont(ofSize: 13.5, weight: .regular)
     static let s4: CGFloat = 4, s6: CGFloat = 6, s8: CGFloat = 8, s12: CGFloat = 12, s16: CGFloat = 16
-    static let tabH: CGFloat = 32, statusH: CGFloat = 24, findH: CGFloat = 36, rowH: CGFloat = 28
+    static let tabH: CGFloat = 35, statusH: CGFloat = 22, findH: CGFloat = 36, rowH: CGFloat = 28
 
     static func luminance(_ c: NSColor) -> Double {
         let s = c.usingColorSpace(.sRGB) ?? c

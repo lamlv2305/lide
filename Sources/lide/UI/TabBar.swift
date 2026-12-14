@@ -2,7 +2,7 @@ import AppKit
 
 struct TabItem { var title: String; var dirty = false; var icon: NSImage? }
 
-// Flat 32px tabs. Active tab uses the editor bg so it merges with the editor below.
+// VS Code-style tabs: 35px, the active one in the editor bg with an accent line on top, its close button always shown.
 final class TabBar: StyledView {
     var tabs: [TabItem] = [] { didSet { offset = min(offset, maxOffset); scrollToActive(); needsDisplay = true } }
     var active = 0 { didSet { scrollToActive(); needsDisplay = true } }
@@ -16,7 +16,7 @@ final class TabBar: StyledView {
     override var intrinsicContentSize: NSSize { NSSize(width: NSView.noIntrinsicMetric, height: Style.tabH) }
 
     private func widths() -> [CGFloat] {
-        tabs.map { t in min(max(ceil((t.title as NSString).size(withAttributes: [.font: font]).width) + 16 + 16 + 8 + 16 + 4, 96), 220) }
+        tabs.map { t in min(max(ceil((t.title as NSString).size(withAttributes: [.font: font]).width) + 10 + 20 + 8 + 16 + 8, 80), 240) }
     }
     private func frames() -> [NSRect] {
         var x: CGFloat = -offset
@@ -43,12 +43,13 @@ final class TabBar: StyledView {
             let on = i == active
             (on ? p.bg : (i == hover ? p.hover : p.panel)).setFill(); r.fill()
             p.border.setFill(); NSRect(x: r.maxX - 1, y: 0, width: 1, height: r.height).fill()
-            var x = r.minX + 12
+            if on { p.accent.setFill(); NSRect(x: r.minX, y: 0, width: r.width - 1, height: 1).fill() }
+            var x = r.minX + 10
             if let ic = t.icon { ic.draw(in: NSRect(x: x, y: r.midY - 8, width: 16, height: 16)); x += 20 }
             let cr = closeRect(r)
             Style.text(t.title, x: x, midY: r.midY, font: font, color: on ? p.text : p.muted, maxW: cr.minX - x - 4)
-            if i == hover {
-                (hoverClose ? p.selectedRow : .clear).setFill(); NSBezierPath(roundedRect: cr, xRadius: 4, yRadius: 4).fill()
+            if i == hover || (on && !t.dirty) {
+                (i == hover && hoverClose ? p.selectedRow : .clear).setFill(); NSBezierPath(roundedRect: cr, xRadius: 4, yRadius: 4).fill()
                 Style.symbol("xmark", 9, on ? p.text : p.muted, weight: .semibold)?.draw(in: cr.insetBy(dx: 3, dy: 3))
             } else if t.dirty {
                 p.muted.setFill(); NSBezierPath(ovalIn: NSRect(x: cr.midX - 4, y: cr.midY - 4, width: 8, height: 8)).fill()

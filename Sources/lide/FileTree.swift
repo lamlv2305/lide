@@ -28,6 +28,7 @@ final class TreeCell: NSTableCellView {
 final class FileTree: NSObject, NSOutlineViewDataSource, NSOutlineViewDelegate, NSMenuDelegate {
     let outline = HoverOutline()
     let scroll: NSScrollView = OverlayScrollView()
+    let view = ExplorerPane() // header + scroll, the left pane
     var root: Node?
     var git: GitStatus?
     var onOpen: (URL) -> Void = { _ in }
@@ -40,8 +41,8 @@ final class FileTree: NSObject, NSOutlineViewDataSource, NSOutlineViewDelegate, 
         outline.outlineTableColumn = col
         outline.headerView = nil
         outline.style = .plain
-        outline.rowHeight = 24
-        outline.indentationPerLevel = 14
+        outline.rowHeight = 22 // VS Code list rows
+        outline.indentationPerLevel = 12
         outline.intercellSpacing = .zero
         outline.backgroundColor = Style.dyn { $0.panel }
         outline.dataSource = self
@@ -54,6 +55,7 @@ final class FileTree: NSObject, NSOutlineViewDataSource, NSOutlineViewDelegate, 
         scroll.hasVerticalScroller = true
         scroll.drawsBackground = true
         scroll.backgroundColor = Style.dyn { $0.panel }
+        view.add(scroll)
     }
 
     func themeChanged() {
@@ -65,6 +67,7 @@ final class FileTree: NSObject, NSOutlineViewDataSource, NSOutlineViewDelegate, 
     func setRoot(_ url: URL) {
         let r = Node(url, true)
         root = r
+        view.project = url.lastPathComponent
         outline.reloadData()
         load(r) { [weak self] in if self?.root === r { self?.outline.reloadData() } }
     }
@@ -91,7 +94,7 @@ final class FileTree: NSObject, NSOutlineViewDataSource, NSOutlineViewDelegate, 
         outline.reloadData(forRowIndexes: IndexSet(0..<outline.numberOfRows), columnIndexes: [0])
     }
 
-    func outlineView(_ o: NSOutlineView, rowViewForItem item: Any) -> NSTableRowView? { StyledRowView() }
+    func outlineView(_ o: NSOutlineView, rowViewForItem item: Any) -> NSTableRowView? { let r = StyledRowView(); r.flat = true; return r }
 
     private func node(_ item: Any?) -> Node? { (item as? Node) ?? root }
 
@@ -178,5 +181,30 @@ final class FileTree: NSObject, NSOutlineViewDataSource, NSOutlineViewDelegate, 
         } else {
             onOpen(n.url)
         }
+    }
+}
+
+/// The left pane, like VS Code's: an "EXPLORER" title (35px), the folder name as a section header (22px), then the tree.
+final class ExplorerPane: StyledView {
+    static let titleH: CGFloat = 35, sectionH: CGFloat = 22
+    var project = "" { didSet { needsDisplay = true } }
+    private var content: NSView?
+
+    func add(_ v: NSView) { content = v; addSubview(v); needsLayout = true }
+
+    override func layout() {
+        super.layout()
+        let top = Self.titleH + Self.sectionH
+        content?.frame = NSRect(x: 0, y: top, width: bounds.width, height: max(bounds.height - top, 0))
+    }
+
+    override func draw(_ dirty: NSRect) {
+        let p = pal
+        p.panel.setFill(); bounds.fill()
+        let caps = NSFont.systemFont(ofSize: 11, weight: .regular)
+        Style.text("EXPLORER", x: 20, midY: Self.titleH / 2, font: caps, color: p.muted)
+        let mid = Self.titleH + Self.sectionH / 2
+        Style.symbol("chevron.down", 9, p.text, weight: .semibold)?.draw(in: NSRect(x: 6, y: mid - 6, width: 12, height: 12))
+        Style.text(project.uppercased(), x: 20, midY: mid, font: .systemFont(ofSize: 11, weight: .bold), color: p.text, maxW: max(bounds.width - 28, 0))
     }
 }
