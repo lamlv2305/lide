@@ -13,11 +13,16 @@ func trace(_ label: String, since: Date? = nil) {
 }
 
 if args.contains("--selftest") { keepingSettings(selfTest); exit(0) }
+if args.contains("--selftest-syntax") { keepingSettings { treeSitterSelfTest(); smartIndentSelfTest() }; exit(0) } // grammars, queries, Enter indent
 if let i = args.firstIndex(of: "--lsp-check"), i + 1 < args.count { lspCheck(args[i + 1]) }
 if let i = args.firstIndex(of: "--bench-open"), i + 1 < args.count {
     Bench.open(args[i + 1], png: args.firstIndex(of: "--png").flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil })
 }
 if let i = args.firstIndex(of: "--bench-edit"), i + 1 < args.count { Bench.edit(args[i + 1]) }
+if args.contains("--bench-diff") { Bench.diff() }
+if let i = args.firstIndex(of: "--bench-enter"), i + 1 < args.count { Bench.enter(args[i + 1]) }
+if let i = args.firstIndex(of: "--bench-json") { Bench.json(Array(args[(i + 1)...])) }
+if let i = args.firstIndex(of: "--bench-parse"), i + 1 < args.count { Bench.parse(args[i + 1]) }
 if let i = args.firstIndex(of: "--ui-check"), i + 1 < args.count { exit(runUICheck(path: args[i + 1])) }
 if args.contains("--render") { renderMain(args: args) }
 
