@@ -145,7 +145,7 @@ extension LSPClient {
 
     /// Reader thread. Decode here; hop to main only to deliver.
     func received(_ body: Data, gen g: Int) {
-        guard let msg = try? JSONSerialization.jsonObject(with: body) as? [String: Any] else { return }
+        guard let msg = FastJSON.parse(body) as? [String: Any] else { return } // yyjson: 3x faster on a 1.5 MB completion list (--bench-json)
         if let method = msg["method"] as? String {
             if let id = msg["id"] {
                 DispatchQueue.main.async { if g == self.gen { self.answer(method, id, msg["params"]) } }

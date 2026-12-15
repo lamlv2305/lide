@@ -169,7 +169,7 @@ final class EditorArea: NSObject, NSTextViewDelegate {
 
     func undoManager(for view: NSTextView) -> UndoManager? { doc(view)?.undo }
 
-    // Enter keeps the indent of the current line. Tab / Shift-Tab shift a column selection or whole lines.
+    // Enter keeps the indent of the current line, one level more after a block opener (SmartIndent.swift). Tab / Shift-Tab shift a column selection or whole lines.
     func textView(_ tv: NSTextView, doCommandBy sel: Selector) -> Bool {
         let tab = #selector(NSResponder.insertTab(_:)), backtab = #selector(NSResponder.insertBacktab(_:))
         if sel == tab || sel == backtab, let d = doc(tv),
@@ -189,10 +189,12 @@ final class EditorArea: NSObject, NSTextViewDelegate {
             })
             return true
         }
-        let r = tv.selectedRange()
-        let line = s.lineRange(for: NSRange(location: r.location, length: 0))
-        let head = s.substring(with: NSRange(location: line.location, length: r.location - line.location))
-        tv.insertText("\n" + String(head.prefix { $0 == " " || $0 == "\t" }), replacementRange: r)
+        let r = tv.selectedRange(), d = doc(tv)
+        let unit = d.map { $0.usesTabs ? "\t" : String(repeating: " ", count: $0.indentStep) } ?? "\t"
+        let (text, caret) = Indent.newline(s, r, unit: unit, lang: d?.lang, isCode: { d?.syntax.ts?.isCode($0) ?? true })
+        tv.insertText(text, replacementRange: r)
+        let tail = String(text.utf16.dropFirst(caret))! // what goes after the caret ({|} split); insertText may turn \n into \r\n
+        if !tail.isEmpty { tv.setSelectedRange(NSRange(location: tv.selectedRange().location - (EditorTextView.lineEndings(tail, crlf: d?.crlf ?? false) as NSString).length, length: 0)) }
         return true
     }
 

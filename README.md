@@ -8,7 +8,7 @@ A code editor for macOS. Native AppKit, nothing else.
 
 - **No tracking.** No accounts, no sign-in, no usage data. lide never opens a network connection: there is no networking code in it.
 - **No telemetry.** No analytics, no crash reports sent anywhere, no update checks.
-- **No dependencies.** No package manager dependencies, no Electron, no web views. tree-sitter is vendored as C source with pinned commits; the rest is Swift and AppKit.
+- **No dependencies.** No package manager dependencies, no Electron, no web views. tree-sitter (with its grammars) and yyjson are vendored as C source with pinned commits; the rest is Swift and AppKit.
 - **Pure IDE.** An editor and nothing else: no AI, no extension store, no cloud. Language servers and ripgrep are programs you install yourself; lide only runs what is already on your Mac.
 
 ## Install

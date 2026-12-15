@@ -52,7 +52,9 @@ extension Doc {
     func syntaxEdited(_ range: NSRange, delta: Int) {
         guard let t = syntax.ts else { syntax.quick = nil; return } // an early edit makes the prefix tree stale: plain text until the full parse
         let old = NSRange(location: range.location, length: range.length - delta)
+        let t0 = Date()
         syntax.repaint += t.edit(range: old, newLength: range.length, text: ns)
+        trace("  syntax reparse", since: t0)
         syntax.repaint.append(range)
     }
 

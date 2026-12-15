@@ -37,7 +37,7 @@ struct LanguagePack {
     let extensions: [String]
     let lspId: String
     let servers: [ServerSpec] // in order of preference: the first one installed is used
-    let ts: TSLang? // nil: no grammar (md, json, yaml use the regex colors in Highlight.swift; others get colors from their server, if it sends them)
+    let ts: TSLang? // nil: no grammar, regex colors in Highlight.swift (md; C and C++, whose macro-heavy code reparses at full-parse cost, ~10 ms a keystroke)
     let lineComment: String?
     let indent: Int? // default indent when the file shows none: 0 = tab, n = n spaces, nil = the user's setting
 
@@ -49,18 +49,18 @@ struct LanguagePack {
         LanguagePack(lang: .ts, extensions: ["ts", "mts", "cts"], lspId: "typescript", servers: [.tsls], ts: .ts, lineComment: "//", indent: 2),
         LanguagePack(lang: .tsx, extensions: ["tsx"], lspId: "typescriptreact", servers: [.tsls], ts: .tsx, lineComment: "//", indent: 2),
         LanguagePack(lang: .md, extensions: ["md", "markdown"], lspId: "markdown", servers: [], ts: nil, lineComment: nil, indent: nil),
-        LanguagePack(lang: .json, extensions: ["json", "jsonc"], lspId: "json", servers: [], ts: nil, lineComment: nil, indent: 2),
-        LanguagePack(lang: .yaml, extensions: ["yaml", "yml"], lspId: "yaml", servers: [.yamlls], ts: nil, lineComment: "#", indent: 2),
-        LanguagePack(lang: .swift, extensions: ["swift"], lspId: "swift", servers: [.sourcekit], ts: nil, lineComment: "//", indent: nil),
+        LanguagePack(lang: .json, extensions: ["json", "jsonc"], lspId: "json", servers: [], ts: .json, lineComment: nil, indent: 2),
+        LanguagePack(lang: .yaml, extensions: ["yaml", "yml"], lspId: "yaml", servers: [.yamlls], ts: .yaml, lineComment: "#", indent: 2),
+        LanguagePack(lang: .swift, extensions: ["swift"], lspId: "swift", servers: [.sourcekit], ts: .swift, lineComment: "//", indent: nil),
         LanguagePack(lang: .c, extensions: ["c", "h"], lspId: "c", servers: [.clangd], ts: nil, lineComment: "//", indent: nil),
         LanguagePack(lang: .cpp, extensions: ["cc", "cpp", "cxx", "hh", "hpp", "hxx"], lspId: "cpp", servers: [.clangd], ts: nil, lineComment: "//", indent: nil),
-        LanguagePack(lang: .python, extensions: ["py", "pyi"], lspId: "python", servers: [.basedpyright, .pyright, .pylsp], ts: nil, lineComment: "#", indent: 4),
-        LanguagePack(lang: .solidity, extensions: ["sol"], lspId: "solidity", servers: [.solidity], ts: nil, lineComment: "//", indent: 4),
-        LanguagePack(lang: .java, extensions: ["java"], lspId: "java", servers: [.jdtls], ts: nil, lineComment: "//", indent: 4),
-        LanguagePack(lang: .lua, extensions: ["lua"], lspId: "lua", servers: [.luals], ts: nil, lineComment: "--", indent: nil),
-        LanguagePack(lang: .ruby, extensions: ["rb", "rake", "gemspec"], lspId: "ruby", servers: [.rubyLsp], ts: nil, lineComment: "#", indent: 2),
-        LanguagePack(lang: .zig, extensions: ["zig"], lspId: "zig", servers: [.zls], ts: nil, lineComment: "//", indent: 4),
-        LanguagePack(lang: .bash, extensions: ["sh", "bash"], lspId: "shellscript", servers: [.bashls], ts: nil, lineComment: "#", indent: nil),
+        LanguagePack(lang: .python, extensions: ["py", "pyi"], lspId: "python", servers: [.basedpyright, .pyright, .pylsp], ts: .python, lineComment: "#", indent: 4),
+        LanguagePack(lang: .solidity, extensions: ["sol"], lspId: "solidity", servers: [.solidity], ts: .solidity, lineComment: "//", indent: 4),
+        LanguagePack(lang: .java, extensions: ["java"], lspId: "java", servers: [.jdtls], ts: .java, lineComment: "//", indent: 4),
+        LanguagePack(lang: .lua, extensions: ["lua"], lspId: "lua", servers: [.luals], ts: .lua, lineComment: "--", indent: nil),
+        LanguagePack(lang: .ruby, extensions: ["rb", "rake", "gemspec"], lspId: "ruby", servers: [.rubyLsp], ts: .ruby, lineComment: "#", indent: 2),
+        LanguagePack(lang: .zig, extensions: ["zig"], lspId: "zig", servers: [.zls], ts: .zig, lineComment: "//", indent: 4),
+        LanguagePack(lang: .bash, extensions: ["sh", "bash"], lspId: "shellscript", servers: [.bashls], ts: .bash, lineComment: "#", indent: nil),
     ]
     private static let byExtension: [String: LanguagePack] = Dictionary(table.flatMap { p in p.extensions.map { ($0, p) } }) { a, _ in a }
     private static let byLang: [Lang: LanguagePack] = Dictionary(uniqueKeysWithValues: table.map { ($0.lang, $0) })

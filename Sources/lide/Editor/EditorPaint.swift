@@ -105,7 +105,7 @@ extension EditorArea {
         if let d = current { paintMatches(d) }
     }
 
-    /// Colors for md, json, yaml (regex). Whole file, or for large files only the lines around the screen.
+    /// Colors for Markdown (regex). Whole file, or for large files only the lines around the screen.
     /// The regex runs off the main thread when the range is big; colors are applied on main.
     /// Languages with a grammar go through paintSyntax.
     func paint(_ d: Doc) {

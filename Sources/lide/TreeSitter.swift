@@ -5,11 +5,21 @@ import TreeSitterRust
 import TreeSitterJavaScript
 import TreeSitterTypeScript
 import TreeSitterTSX
+import TreeSitterPython
+import TreeSitterJSON
+import TreeSitterBash
+import TreeSitterJava
+import TreeSitterRuby
+import TreeSitterYAML
+import TreeSitterLua
+import TreeSitterZig
+import TreeSitterSwift
+import TreeSitterSolidity
 
 /// Thin tree-sitter wrapper. Text is UTF-16 (NSString), so byte offset = NSRange offset * 2.
 /// Thread rule: one TSDoc per document; the caller serializes all calls on it.
 enum TSLang: CaseIterable {
-    case go, rust, js, jsx, ts, tsx
+    case go, rust, js, jsx, ts, tsx, python, json, bash, java, ruby, yaml, lua, zig, swift, solidity
 
     fileprivate var language: OpaquePointer {
         switch self {
@@ -18,6 +28,16 @@ enum TSLang: CaseIterable {
         case .js, .jsx: return tree_sitter_javascript()
         case .ts: return tree_sitter_typescript()
         case .tsx: return tree_sitter_tsx()
+        case .python: return tree_sitter_python()
+        case .json: return tree_sitter_json()
+        case .bash: return tree_sitter_bash()
+        case .java: return tree_sitter_java()
+        case .ruby: return tree_sitter_ruby()
+        case .yaml: return tree_sitter_yaml()
+        case .lua: return tree_sitter_lua()
+        case .zig: return tree_sitter_zig()
+        case .swift: return tree_sitter_swift()
+        case .solidity: return tree_sitter_solidity()
         }
     }
     fileprivate var querySource: String {
@@ -28,6 +48,16 @@ enum TSLang: CaseIterable {
         case .jsx: return tsQueryJSX
         case .ts: return tsQueryTypeScript
         case .tsx: return tsQueryTSX
+        case .python: return tsQueryPython
+        case .json: return tsQueryJSON
+        case .bash: return tsQueryBash
+        case .java: return tsQueryJava
+        case .ruby: return tsQueryRuby
+        case .yaml: return tsQueryYAML
+        case .lua: return tsQueryLua
+        case .zig: return tsQueryZig
+        case .swift: return tsQuerySwift
+        case .solidity: return tsQuerySolidity
         }
     }
 }
@@ -45,6 +75,7 @@ fileprivate struct Pred {
 fileprivate final class Query {
     let q: OpaquePointer
     let names: [String]
+    let skip: [Bool] // by capture id: not a color (Neovim's @spell, @conceal; _private names)
     let preds: [[Pred]] // by pattern index
 
     init?(_ lang: TSLang) {
@@ -59,10 +90,13 @@ fileprivate final class Query {
             var n: UInt32 = 0
             return String(cString: ts_query_capture_name_for_id(q, i, &n))
         }
+            .map { Query.aliases[$0] ?? $0 }
+        skip = names.map { ["spell", "nospell", "conceal"].contains($0) || $0.hasPrefix("_") }
         var all: [[Pred]] = []
         for p in 0..<ts_query_pattern_count(q) {
             var n: UInt32 = 0
             var out: [Pred] = []
+            var ops: [String] = []
             if let steps = ts_query_predicates_for_pattern(q, p, &n) {
                 var cur: [Arg] = [], op = ""
                 var first = true
@@ -70,6 +104,7 @@ fileprivate final class Query {
                     switch s.type {
                     case TSQueryPredicateStepTypeDone:
                         if let pr = Query.make(op, cur) { out.append(pr) }
+                        ops.append(op)
                         cur = []; first = true
                     case TSQueryPredicateStepTypeCapture:
                         cur.append(.capture(s.value_id))
@@ -80,6 +115,8 @@ fileprivate final class Query {
                     }
                 }
             }
+            // No locals tracking: a pattern whose only test is "not a local" would match every identifier (Ruby: all as methods).
+            if ops == ["is-not?"] { ts_query_disable_pattern(q, p) }
             all.append(out)
         }
         preds = all
@@ -91,12 +128,31 @@ fileprivate final class Query {
         let neg = op.hasPrefix("not-")
         switch neg ? String(op.dropFirst(4)) : op {
         case "eq?": return Pred(op: .eq, negate: neg, args: args)
-        case "match?":
+        case "match?", "lua-match?": // lua-match? (Neovim, Zig queries): a Lua pattern, turned into a regex
             guard args.count == 2, case .string(let s) = args[1] else { return nil }
-            return Pred(op: .match, negate: neg, args: args, regex: try? NSRegularExpression(pattern: s))
+            let p = op.hasSuffix("lua-match?") ? luaPattern(s) : s
+            return Pred(op: .match, negate: neg, args: args, regex: try? NSRegularExpression(pattern: p))
         case "any-of?": return Pred(op: .anyOf, negate: neg, args: args)
         default: return nil
         }
+    }
+
+    /// Older Neovim names (Lua, Solidity, Zig, Swift queries) to the names the themes color.
+    static let aliases = ["repeat": "keyword", "conditional": "keyword", "exception": "keyword", "include": "keyword", "preproc": "keyword",
+                          "field": "property", "parameter": "variable.parameter", "method": "function.method", "method.call": "function.method",
+                          "import": "function.builtin", "cImport": "function.builtin", "character": "string", "character.special": "string.special"]
+
+    /// %a %d %w %u %l %s %x %p classes; %c escapes c. ponytail: no %b, %f or - (lazy *); the vendored queries use none.
+    static func luaPattern(_ s: String) -> String {
+        let classes: [Character: String] = ["a": "[A-Za-z]", "d": "[0-9]", "w": "[A-Za-z0-9]", "u": "[A-Z]", "l": "[a-z]",
+                                            "s": "\\s", "x": "[0-9A-Fa-f]", "p": "[[:punct:]]"]
+        var out = "", esc = false
+        for c in s {
+            if esc { out += classes[c] ?? NSRegularExpression.escapedPattern(for: String(c)); esc = false }
+            else if c == "%" { esc = true }
+            else { out.append(c) }
+        }
+        return out
     }
 
     private static var cache: [TSLang: Query?] = [:]
@@ -109,7 +165,9 @@ fileprivate final class Query {
         return q
     }
 }
-extension TSLang: Hashable {}
+extension TSLang: Hashable {
+    var queryCompiles: Bool { Query.get(self) != nil } // for the self test
+}
 
 // MARK: parser input
 
@@ -215,6 +273,18 @@ final class TSDoc {
         return out
     }
 
+    /// False when the character at i sits in a string or a comment node (Enter does not indent after a "{" there).
+    func isCode(_ i: Int) -> Bool {
+        guard let tree else { return true }
+        var n = ts_node_descendant_for_byte_range(ts_tree_root_node(tree), UInt32(i * 2), UInt32(i * 2 + 2))
+        while !ts_node_is_null(n) {
+            let t = String(cString: ts_node_type(n))
+            if t.contains("string") || t.contains("comment") { return false }
+            n = ts_node_parent(n)
+        }
+        return true
+    }
+
     /// Capture names (e.g. "keyword", "function.method") for nodes touching `range`, in document order.
     /// Later entries are more specific or equal; apply in order so later ones win.
     func highlight(_ range: NSRange) -> [(NSRange, String)] {
@@ -231,6 +301,7 @@ final class TSDoc {
             }
             if !lastOk { ts_query_cursor_remove_match(cursor, m.id); continue }
             let c = m.captures[Int(idx)]
+            if query.skip[Int(c.index)] { continue }
             let s = Int(ts_node_start_byte(c.node) / 2), e = Int(ts_node_end_byte(c.node) / 2)
             out.append((NSRange(location: s, length: e - s), query.names[Int(c.index)]))
         }
@@ -268,44 +339,4 @@ final class TSDoc {
         }
         return true
     }
-}
-
-// MARK: self-test + bench (t5 wires these into selfTest / a flag)
-
-func treeSitterSelfTest() {
-    func caps(_ d: TSDoc, _ t: NSString) -> [String] {
-        d.highlight(NSRange(location: 0, length: t.length)).map { "\(t.substring(with: $0.0))|\($0.1)" }
-    }
-    // (lang, source, expected captures, edit: old text -> new text, expected capture after edit)
-    let cases: [(TSLang, String, [String], String, String, String)] = [
-        (.go, "package main\nfunc main() {\n\tprintln(\"hi\")\n}\n", ["func|keyword", "\"hi\"|string", "println|function.builtin"], "\"hi\"", "42", "42|number"),
-        (.rust, "fn main() {\n    let s = \"hi\";\n}\n", ["fn|keyword", "\"hi\"|string"], "\"hi\"", "7", "7|constant.builtin"),
-        (.js, "const s = \"\u{1F600}\"; function f() { return 1 }\n", ["const|keyword", "\"\u{1F600}\"|string", "function|keyword", "f|function"], "1 }", "2 }", "2|number"),
-        (.ts, "interface A { x: number }\nconst s: string = \"a\";\n", ["interface|keyword", "const|keyword", "\"a\"|string"], "\"a\"", "5", "5|number"),
-        (.tsx, "const a = <div className=\"x\">hi</div>;\n", ["const|keyword", "\"x\"|string", "div|tag"], "\"x\"", "3", "3|number"),
-    ]
-    for (lang, src, want, old, new, wantAfter) in cases {
-        precondition(Query.get(lang) != nil, "\(lang): query did not compile")
-        let t = src as NSString
-        let d = TSDoc(lang, text: t)
-        let got = caps(d, t)
-        for w in want { precondition(got.contains(w), "\(lang): missing \(w) in \(got)") }
-        let r = t.range(of: old)
-        let t2 = t.replacingCharacters(in: r, with: new) as NSString
-        d.edit(range: r, newLength: (new as NSString).length, text: t2)
-        let after = caps(d, t2)
-        precondition(after.contains(wantAfter), "\(lang): missing \(wantAfter) after edit in \(after)")
-        precondition(after == caps(TSDoc(lang, text: t2), t2), "\(lang): incremental != fresh parse")
-    }
-    // multi-line edit: line starts / points stay right, so a later edit still matches a fresh parse
-    var s = "const a = 1;\nconst b = 2;\nconst c = 3;\n" as NSString
-    let d = TSDoc(.ts, text: s)
-    for (old, new) in [("= 2;\n", "= \"x\";\n\n\n"), ("const c", "let c"), ("\"x\"", "")] {
-        let r = s.range(of: old)
-        s = s.replacingCharacters(in: r, with: new) as NSString
-        d.edit(range: r, newLength: (new as NSString).length, text: s)
-        precondition(d.highlight(NSRange(location: 0, length: s.length)).map { "\($0.0)\($0.1)" } ==
-                     TSDoc(.ts, text: s).highlight(NSRange(location: 0, length: s.length)).map { "\($0.0)\($0.1)" }, "multi-line edit drifted")
-    }
-    print("treesitter selftest ok")
 }
