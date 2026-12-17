@@ -49,6 +49,37 @@ Search needs [ripgrep](https://github.com/BurntSushi/ripgrep) (`brew install rip
 
 The language servers are their own programs: some of them may download things (for example `gopls` fetching Go modules). lide itself does not.
 
+### Add a server for another language
+
+Any language server can be added in `~/.config/lide/servers.json` (Settings > Language Servers has a button that opens it). For example, Protobuf with [buf](https://buf.build) (`brew install bufbuild/buf/buf`):
+
+```json
+[
+  {
+    "name": "Protobuf",
+    "extensions": ["proto"],
+    "command": "buf",
+    "args": ["lsp", "serve"],
+    "languageId": "proto",
+    "lineComment": "//"
+  }
+]
+```
+
+`.proto` files then get colors, errors, hover, completion, go to definition and formatting from buf. An entry for an extension lide already knows replaces the built-in server. Saving the file from lide applies it at once.
+
+### Server settings
+
+Settings for a server go in `~/.config/lide/lsp/<language>.json`, for example `go.json` or `swift.json` (the Settings button on each server row opens it). They are sent to the server as its settings, so the keys are the server's own. lide ships one default: `gopls` runs [staticcheck](https://staticcheck.dev), with the same checks the staticcheck command has on by default. To turn it off:
+
+```json
+{ "staticcheck": false }
+```
+
+### Format on save
+
+With Settings > Editor > Format on save on, saving a file formats it. A project with a [Biome](https://biomejs.dev) config (`biome.json`) or a [Ruff](https://docs.astral.sh/ruff/) config (`ruff.toml`, or `[tool.ruff]` in `pyproject.toml`) goes through that tool, which also applies its safe fixes. Other files use the language server's formatting. lide only runs the copy of Biome or Ruff installed on your Mac (`brew install biome ruff`), never one inside the project, and shows a note in the status bar when the project needs one that is missing.
+
 ## Build from source
 
 Needs Xcode 16 or later (Swift 6).
