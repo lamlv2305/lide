@@ -30,6 +30,7 @@ extension AppDelegate {
             item("Quit lide", #selector(NSApplication.terminate(_:)), "q"),
         ])
         sub("File", [
+            item("New File", #selector(newFile(_:)), "n"),
             item("Open File…", #selector(openFile(_:)), "o"),
             item("Open Folder…", #selector(openFolder(_:)), "o", [.command, .option]),
             item("Add Folder to Workspace…", #selector(addFolderToWorkspace(_:)), ""),

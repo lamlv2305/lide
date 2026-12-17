@@ -6,6 +6,8 @@ final class EditorArea: NSObject, NSTextViewDelegate {
     let findBar = FindBar()
     let crumbs = Breadcrumbs()
     let host = NSView() // holds the shown tab's view
+    let minimap = Minimap() // right of host, not inside it: show() empties host
+    var minimapWidth: NSLayoutConstraint!
     var docs: [Doc] = []
     var gitState: (URL) -> GitState? = { _ in nil }
     var onSaved: () -> Void = {}
@@ -24,9 +26,10 @@ final class EditorArea: NSObject, NSTextViewDelegate {
         super.init()
         findBar.isHidden = true
         host.clipsToBounds = true // the gutter's edge line draws past the scroll view, into the tab bar
-        for v in [tabBar, crumbs, findBar, host] { v.translatesAutoresizingMaskIntoConstraints = false; view.addSubview(v) }
+        for v in [tabBar, crumbs, findBar, host, minimap] { v.translatesAutoresizingMaskIntoConstraints = false; view.addSubview(v) }
         findHeight = findBar.heightAnchor.constraint(equalToConstant: 0)
         crumbsHeight = crumbs.heightAnchor.constraint(equalToConstant: 0)
+        minimapWidth = minimap.widthAnchor.constraint(equalToConstant: 0)
         NSLayoutConstraint.activate([
             tabBar.topAnchor.constraint(equalTo: view.topAnchor),
             tabBar.leadingAnchor.constraint(equalTo: view.leadingAnchor),
@@ -42,8 +45,12 @@ final class EditorArea: NSObject, NSTextViewDelegate {
             findHeight,
             host.topAnchor.constraint(equalTo: findBar.bottomAnchor),
             host.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            host.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            host.trailingAnchor.constraint(equalTo: minimap.leadingAnchor),
             host.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            minimap.topAnchor.constraint(equalTo: host.topAnchor),
+            minimap.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            minimap.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            minimapWidth,
         ])
         tabBar.onSelect = { [weak self] i in if let self, i < self.docs.count { self.show(self.docs[i]) } }
         tabBar.onClose = { [weak self] i in if let self, i < self.docs.count { self.close(self.docs[i]) } }

@@ -18,7 +18,9 @@ enum Prefs {
 }
 
 final class Doc: NSObject, NSTextStorageDelegate {
-    let url: URL
+    var url: URL // changes once: an untitled tab saved for the first time
+    var untitled = false // Cmd-N tab, not on disk yet: save asks where (saveDir: where the panel starts)
+    var saveDir: URL?
     var lang: Lang? // from the extension; the status bar can change it (EditorArea.setLanguage)
     let scroll: NSScrollView
     let textView: NSTextView
@@ -39,6 +41,7 @@ final class Doc: NSObject, NSTextStorageDelegate {
     var gutterMenu: ((Int) -> NSMenu?)? // a click on a change bar at this line
     var marks = LineMarks()
     var gutter: Gutter?
+    weak var map: Minimap? // the minimap, while this doc is the one shown
     var placed = false // shown at least once
     var loaded = true // false while the rest of a big file is still streaming in
     var large = false // over 8 MB: no LSP, later no tree-sitter
@@ -226,6 +229,7 @@ final class Doc: NSObject, NSTextStorageDelegate {
         ts.addAttributes(attrs, range: NSRange(location: 0, length: ts.length))
         if let gutter { gutter.updateThickness(); gutter.needsDisplay = true } else { fitWidth() }
         textView.needsDisplay = true // guides
+        map?.redrawAll() // tab size, font
     }
 
     var baseAttrs: [NSAttributedString.Key: Any] = [:]
@@ -258,7 +262,7 @@ final class Doc: NSObject, NSTextStorageDelegate {
 
     var widestLine = 0
 
-    @objc private func scrolled() { onScroll(); gutter?.needsDisplay = true }
+    @objc private func scrolled() { onScroll(); gutter?.needsDisplay = true; map?.scrolled(self) }
 
     @objc func fitWidth() {
         let font = Prefs.font
@@ -279,6 +283,7 @@ final class Doc: NSObject, NSTextStorageDelegate {
         guard mask.contains(.editedCharacters), !loading else { return }
         let ns = ts.mutableString
         updateStarts(ns, range, delta)
+        map?.invalidate(self, range) // not per streamed chunk: the paint after the load redraws it
         // grow the view if the edited lines got wider (never shrinks; ponytail: fine for an editor session)
         let w = Doc.widestLine(ns, in: ns.lineRange(for: range), tab: widthTab)
         if w > widestLine { widestLine = w; DispatchQueue.main.async { self.fitWidth() } }

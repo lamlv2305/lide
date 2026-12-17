@@ -68,6 +68,16 @@ extension AppDelegate {
         if !folder { editor.open(u) }
     }
 
+    /// Cmd-N, like VS Code: an untitled tab at once. The first save asks where, starting in the shown file's folder
+    /// (inside the project) or the first project folder.
+    @objc func newFile(_ sender: Any?) {
+        let roots = workspace.map(\.standardizedFileURL.path)
+        let c = editor.current
+        let here = c?.untitled == true ? c?.saveDir : c?.url.deletingLastPathComponent().standardizedFileURL
+        let dir = here.flatMap { h in roots.contains { h.path == $0 || h.path.hasPrefix($0 + "/") } ? h : nil } ?? workspace.first
+        editor.newUntitled(saveDir: dir)
+    }
+
     /// Open documents at url or inside it.
     private func docs(under url: URL) -> [Doc] {
         let p = url.standardizedFileURL.path
@@ -142,6 +152,22 @@ func treeActionsSelfTest() {
         alerts = []; answers = [bad]; d.newItem(in: src, folder: false)
         precondition(alerts.count == 1, "bad name \"\(bad)\" refused: \(alerts)")
     }
+    d.newFile(nil) // Cmd-N: untitled tab, nothing on disk; save asks where, starting in the shown file's folder
+    let u = d.editor.current!
+    precondition(u.untitled && u.url.lastPathComponent == "Untitled-1" && !fm.fileExists(atPath: u.url.path), "Cmd-N: untitled tab")
+    d.newFile(nil)
+    precondition(d.editor.current?.url.lastPathComponent == "Untitled-2", "second untitled")
+    precondition(d.editor.close(d.editor.current!), "empty untitled closes without asking")
+    d.editor.show(u)
+    u.textView.insertText("package n\n", replacementRange: NSRange(location: 0, length: 0))
+    var panelDir: URL?
+    EditorArea.savePanelHook = { panelDir = $0.saveDir; return src.appendingPathComponent("n.go") }
+    d.editor.saveCurrent()
+    EditorArea.savePanelHook = nil
+    precondition(panelDir?.standardizedFileURL.path == src.standardizedFileURL.path, "save panel starts in the shown file's folder: \(String(describing: panelDir))")
+    precondition(!u.untitled && !u.dirty && u.url.lastPathComponent == "n.go" && u.lang == .go
+                 && (try? String(contentsOf: src.appendingPathComponent("n.go"), encoding: .utf8)) == "package n\n", "saved where the panel said")
+    _ = d.editor.close(u)
     answers = ["pkg"]; d.newItem(in: src, folder: true)
     var isDir: ObjCBool = false
     precondition(fm.fileExists(atPath: src.appendingPathComponent("pkg").path, isDirectory: &isDir) && isDir.boolValue, "new folder")
