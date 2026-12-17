@@ -136,6 +136,7 @@ extension EditorArea {
 
 extension EditorArea {
     func docShown(_ d: Doc) {
+        showMap(d)
         emitStatus()
         findBar.replaceEnabled = canReplace
         if !findBar.isHidden { runFind() }

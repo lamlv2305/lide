@@ -12,7 +12,7 @@ extension EditorArea {
             return TabItem(title: name, dirty: d.dirty, icon: Icons.icon(for: d.url, isDir: false, expanded: false))
         }
         tabBar.active = docs.firstIndex { $0 === current } ?? -1
-        crumbs.url = current?.url
+        crumbs.url = current?.untitled == true ? nil : current?.url
         crumbsHeight.constant = current == nil ? 0 : Breadcrumbs.height
         onTabs()
     }
@@ -59,6 +59,13 @@ extension EditorArea {
     @discardableResult
     private func save(_ d: Doc) -> Bool {
         guard d.loaded else { alert("\(d.url.lastPathComponent) is still loading."); return false }
+        if d.untitled { // first save: pick the place, then it is a normal file (language, colors, server from the name)
+            guard let u = pickSaveURL(d) else { return false }
+            d.url = u
+            d.untitled = false
+            watchDisk()
+            setLanguage(d, Lang(u))
+        }
         if let why = d.readOnlyReason { alert("\(d.url.lastPathComponent) is read-only: \(why). Saving would change the file's bytes."); return false }
         if !d.large { // trailing spaces are a line break in markdown: never trimmed there
             let edits = LineEdit.cleanup(d.ns, trim: Prefs.trimTrailingWhitespace && d.lang != .md, finalNewline: Prefs.insertFinalNewline, eol: d.crlf ? "\r\n" : "\n")
@@ -88,6 +95,29 @@ extension EditorArea {
             alert("Save failed: \(error.localizedDescription)")
             return false
         }
+    }
+
+    static var savePanelHook: ((Doc) -> URL?)? // tests: the panel's answer
+    private func pickSaveURL(_ d: Doc) -> URL? {
+        if let h = Self.savePanelHook { return h(d) }
+        let p = NSSavePanel()
+        p.nameFieldStringValue = d.url.lastPathComponent
+        p.directoryURL = d.saveDir
+        return p.runModal() == .OK ? p.url : nil // a picked file that exists: the panel already asked to replace it
+    }
+
+    /// Cmd-N: an empty tab named Untitled-N, nothing written until it is saved.
+    /// ponytail: no onScroll repaint like open() sets up; hand-typed files are small, the paint after each edit covers them.
+    func newUntitled(saveDir: URL?) {
+        var n = 1
+        while docs.contains(where: { $0.untitled && $0.url.lastPathComponent == "Untitled-\(n)" }) { n += 1 }
+        let d = Doc(url: FileManager.default.temporaryDirectory.appendingPathComponent("Untitled-\(n)"), text: "")
+        d.untitled = true
+        d.saveDir = saveDir
+        d.textView.delegate = self
+        wire(d)
+        docs.append(d)
+        show(d)
     }
 
     /// With format on save, formats first; a server that takes over 2 s does not hold the save.
@@ -129,6 +159,7 @@ extension EditorArea {
         if d === current {
             current = nil
             host.subviews.forEach { $0.removeFromSuperview() }
+            showMap(nil)
             if !docs.isEmpty { show(docs[min(i, docs.count - 1)]); return true }
         }
         updateTabs()

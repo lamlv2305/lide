@@ -46,7 +46,7 @@ extension EditorArea {
             let names = Set(paths.map { ($0 as NSString).lastPathComponent })
             self.docs.filter { names.contains($0.url.lastPathComponent) }.forEach(self.checkDisk)
         }
-        watcher.watch(docs.map { $0.url.resolvingSymlinksInPath().deletingLastPathComponent().path })
+        watcher.watch(docs.filter { !$0.untitled }.map { $0.url.resolvingSymlinksInPath().deletingLastPathComponent().path })
     }
 
     func checkAllDisk() { docs.forEach(checkDisk) }
@@ -144,7 +144,7 @@ extension AppDelegate {
     /// Open tabs, the active one and each caret, under the current folder.
     func saveSession() {
         guard sessionDefaults != nil, let root = search.root else { return }
-        let docs = editor.docs
+        let docs = editor.docs.filter { !$0.untitled } // nothing on disk to reopen
         let s = Session(files: docs.map(\.url.path), active: docs.firstIndex { $0 === editor.current } ?? 0,
                         carets: docs.map { $0.textView.selectedRange().location },
                         folders: tree.roots.count > 1 ? tree.roots.dropFirst().map(\.url.path) : nil)

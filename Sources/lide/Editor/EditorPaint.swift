@@ -102,6 +102,7 @@ extension EditorArea {
             tv.needsDisplay = true
         }
         closePopups()
+        minimap.redrawAll()
         if let d = current { paintMatches(d) }
     }
 
@@ -125,6 +126,7 @@ extension EditorArea {
                 if let c = Theme.token(t) { lm.addTemporaryAttribute(.foregroundColor, value: c, forCharacterRange: r) }
             }
             d.painted = range
+            d.map?.invalidate(d, range)
             trace("  paint \(range.length) of \(ts.length) chars", since: t0)
         }
         if range.length < 50_000 { // small: do it now, no flash of plain text
@@ -164,6 +166,7 @@ extension EditorArea {
                 if let c = captureForToken(tt).flatMap(pal.known) { lm.addTemporaryAttribute(.foregroundColor, value: c, forCharacterRange: tr) }
             }
         }
+        for r in ranges { d.map?.invalidate(d, r) }
         trace("  syntax paint \(ranges.map(\.length)) of \(length) chars", since: t0)
     }
 }

@@ -54,6 +54,7 @@ enum Bench {
         w.contentView?.layoutSubtreeIfNeeded()
         let tv = d.textView
         tv.layoutManager!.ensureLayout(forBoundingRect: tv.visibleRect, in: tv.textContainer!)
+        d.map?.displayIfNeeded() // minimap: timed too, only what changed is drawn, as on screen
         let v = d.scroll
         let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds)!
         v.cacheDisplay(in: v.bounds, to: rep)
