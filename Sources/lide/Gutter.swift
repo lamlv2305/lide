@@ -25,9 +25,24 @@ final class OverlayScrollView: NSScrollView {
 
     /// The ruler becomes the left inset only when the scroll view is laid out. A doc opened before that (or a gutter that grew)
     /// sat at x = 0, under the line numbers: whoever is at the left edge stays at the left edge when the inset changes.
+    /// The minimap, inside the scroll view as in VS Code: the text stops at its left edge, the overlay scroller floats over its right edge.
+    var side: NSView? {
+        didSet {
+            if oldValue !== side { oldValue?.removeFromSuperview() }
+            if let side, side.superview !== self { addSubview(side, positioned: .below, relativeTo: verticalScroller) }
+            tile()
+        }
+    }
+
     override func tile() {
         let was = atLeftEdge
         super.tile()
+        if let side { // the clip gives up the map's width on the right
+            var c = contentView.frame
+            c.size.width = max(0, c.width - side.frame.width)
+            contentView.frame = c
+            side.frame = NSRect(x: c.maxX, y: c.minY, width: side.frame.width, height: c.height)
+        }
         if was, !atLeftEdge {
             contentView.scroll(to: NSPoint(x: -contentView.contentInsets.left, y: contentView.bounds.origin.y))
             reflectScrolledClipView(contentView)

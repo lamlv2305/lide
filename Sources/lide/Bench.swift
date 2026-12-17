@@ -57,7 +57,9 @@ enum Bench {
         d.map?.displayIfNeeded() // minimap: timed too, only what changed is drawn, as on screen
         let v = d.scroll
         let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds)!
+        d.map?.isHidden = true // it sits in the scroll view: drawn once above, not again in this capture
         v.cacheDisplay(in: v.bounds, to: rep)
+        d.map?.isHidden = false
         return rep
     }
 

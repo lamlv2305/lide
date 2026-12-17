@@ -45,6 +45,7 @@ extension SettingsWindow {
     }
 
     @objc func editServers() { onEditServers() }
+    @objc func editServerSettings(_ b: NSButton) { ServerSettings.names(LanguagePack.allServers[b.tag].spec.cmd).first.map(onEditServerSettings) }
     @objc func openThemes() { onOpenThemes() }
 
     /// servers.json or the theme files changed.

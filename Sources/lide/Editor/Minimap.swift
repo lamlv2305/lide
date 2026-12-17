@@ -165,7 +165,10 @@ extension EditorArea {
         minimap.doc?.map = nil
         text?.map = minimap
         minimap.doc = text
-        minimapWidth.constant = text == nil ? 0 : Minimap.width
+        (minimap.superview as? OverlayScrollView)?.side = nil
+        minimap.frame.size.width = Minimap.width
+        (text?.scroll as? OverlayScrollView)?.side = minimap
+        text?.fitWidth() // the text is narrower by the map
     }
 }
 
@@ -182,7 +185,10 @@ func minimapSelfTest() {
     e.view.layoutSubtreeIfNeeded() // laid out before the open, as in the app
     let d = e.open(big)!
     e.view.layoutSubtreeIfNeeded()
-    precondition(e.minimap.doc === d && e.minimap.frame.width == Minimap.width && d.map === e.minimap, "map shown for a text file: \(e.minimap.frame)")
+    let sv = d.scroll.verticalScroller!.frame, clipF = d.scroll.contentView.frame
+    precondition(e.minimap.doc === d && e.minimap.frame.width == Minimap.width && d.map === e.minimap && e.minimap.superview === d.scroll
+                 && abs(clipF.maxX - e.minimap.frame.minX) < 0.5 && abs(e.minimap.frame.maxX - d.scroll.bounds.maxX) < 0.5 && sv.maxX > e.minimap.frame.minX,
+                 "map inside the editor, right of the text, scroller over its right edge: map \(e.minimap.frame) clip \(clipF) scroller \(sv)")
     precondition(e.minimap.firstLine(d) == 0, "top of the file: map at its top")
     // a click near the bottom of the map: the editor scrolls there, the map scrolls with it
     let y = e.minimap.bounds.height - 10
@@ -221,11 +227,11 @@ func minimapSelfTest() {
     // a picture hides it; closing the last tab hides it
     e.open(pic)
     e.view.layoutSubtreeIfNeeded()
-    precondition(e.minimap.doc == nil && e.minimap.frame.width == 0 && d.map == nil, "no map for a picture")
+    precondition(e.minimap.doc == nil && e.minimap.superview == nil && d.map == nil && d.scroll.contentView.frame.width == d.scroll.bounds.width, "no map for a picture; the text gets its width back")
     e.show(d)
     precondition(e.minimap.doc === d, "back on the text file")
     for x in e.docs { _ = e.close(x) }
     e.view.layoutSubtreeIfNeeded()
-    precondition(e.minimap.doc == nil && e.minimap.frame.width == 0, "no tabs: no map")
+    precondition(e.minimap.doc == nil && e.minimap.superview == nil, "no tabs: no map")
     print("minimap selftest ok")
 }

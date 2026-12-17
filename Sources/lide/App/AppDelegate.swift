@@ -34,6 +34,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     /// Window, panels and wiring. No ordering front, no activation: --render uses it too.
     func buildWindow() {
         UserServers.load()
+        ServerSettings.load()
         if !headless { // tests and --render never read the user's theme files
             let r = Themes.loadFiles(Themes.fileDir)
             Themes.setLoaded(r.themes, errors: r.errors)
@@ -101,6 +102,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         editor.onSaved = { [weak self] in
             self?.git.refresh()
             if UserServers.load() { self?.editor.userServersChanged(); self?.settings.refresh() } // servers.json saved
+            if ServerSettings.load() { LSPHub.shared.settingsChanged(); self?.settings.refresh() } // a file in ~/.config/lide/lsp saved
         }
         editor.onStatus = { [weak self] in self?.rootView.status.info = $0 }
         rootView.status.onTrust = { [weak self] in self?.trustWorkspace() }
@@ -115,15 +117,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             }
         }
         editor.onShowServers = { [weak self] in self?.settings.show(.servers) }
-        settings.onEditServers = { [weak self] in
-            let u = UserServers.url
-            if !FileManager.default.fileExists(atPath: u.path) {
-                try? FileManager.default.createDirectory(at: u.deletingLastPathComponent(), withIntermediateDirectories: true)
-                try? UserServers.example.write(to: u, atomically: true, encoding: .utf8)
-            }
-            self?.editor.open(u)
-            self?.window.makeKeyAndOrderFront(nil)
-        }
+        settings.onEditServers = { [weak self] in self?.editConfig(UserServers.url, UserServers.example) }
+        settings.onEditServerSettings = { [weak self] name in self?.editConfig(ServerSettings.url(name), ServerSettings.defaults[name] ?? "{\n}\n") }
         NotificationCenter.default.addObserver(forName: LSPHub.trustDidChange, object: nil, queue: .main) { [weak self] _ in self?.editor.emitStatus(); self?.git.refresh() } // git may now be allowed to run
         setupEditorCommands()
         git.onChange = { [weak self] in
@@ -137,6 +132,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 self.rootView.activity.gitCount = self.git.changed.count
             }
         }
+    }
+
+    /// Opens a file in ~/.config/lide; a missing one is created with the text first.
+    private func editConfig(_ u: URL, _ first: String) {
+        if !FileManager.default.fileExists(atPath: u.path) {
+            try? FileManager.default.createDirectory(at: u.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? first.write(to: u, atomically: true, encoding: .utf8)
+        }
+        editor.open(u)
+        window.makeKeyAndOrderFront(nil)
     }
 
     func applicationDidFinishLaunching(_ n: Notification) {

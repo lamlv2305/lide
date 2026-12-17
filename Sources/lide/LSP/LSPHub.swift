@@ -186,7 +186,7 @@ final class LSPHub {
                 setStatus(server.cmd, .notFound)
                 return
             }
-            var opts: [String: Any] = [:]
+            var opts = ServerSettings.for(server.cmd)
             if server.cmd == "typescript-language-server", let ts = LSPHub.tsserverFallback(exe: exe, root: root) { opts["tsserver"] = ["path": ts] }
             let c = LSPClient(exe: exe, args: server.args, root: root, path: clean, options: opts)
             c.onStatus = { [weak self] s in self?.setStatus(server.cmd, s) }
@@ -201,6 +201,16 @@ final class LSPHub {
         }
         d.lsp = client
         client!.open(d, langId: langId)
+    }
+
+    /// server-settings.json changed: running servers get the new settings (gopls asks for them again; a server that only reads them at start needs a restart).
+    func settingsChanged() {
+        for (k, c) in clients {
+            var o = ServerSettings.for(String(k.prefix { $0 != "\u{0}" }))
+            if let ts = c.options["tsserver"] { o["tsserver"] = ts } // found at start, not a setting
+            c.options = o
+            c.notify("workspace/didChangeConfiguration", ["settings": o])
+        }
     }
 
     func closed(_ d: Doc) {

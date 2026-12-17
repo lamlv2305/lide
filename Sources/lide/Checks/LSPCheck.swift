@@ -104,6 +104,11 @@ func lspCheck(_ path: String) -> Never {
     report("semanticTokens", got && tokenCount! > 0, got ? "\(tokenCount!) tokens" : "no reply in 30 s")
     for (r, t) in d.tokens.prefix(5) { print("  \(t): \((text as NSString).substring(with: r))") }
 
+    // findings in the file as it is (linters such as gopls' staticcheck), before the typed error: a type error stops them
+    _ = lspWait(5) { !diags.isEmpty }
+    print("findings: \(diags.count)")
+    for dg in diags.prefix(8) { print("  \(dg.range.start.line + 1) \(dg.source ?? "-"): \(dg.message.prefix(60))") }
+
     // incremental sync: type an error at the end of the file, then expect a diagnostic and no resync
     let at = (text as NSString).length
     d.textView.textStorage?.replaceCharacters(in: NSRange(location: at, length: 0), with: plan.bad)
