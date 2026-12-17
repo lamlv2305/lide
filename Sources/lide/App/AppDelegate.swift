@@ -105,6 +105,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             if ServerSettings.load() { LSPHub.shared.settingsChanged(); self?.settings.refresh() } // a file in ~/.config/lide/lsp saved
         }
         editor.onStatus = { [weak self] in self?.rootView.status.info = $0 }
+        SaveTool.onMissing = { [weak self] in self?.rootView.status.flash($0, for: 10) }
         rootView.status.onTrust = { [weak self] in self?.trustWorkspace() }
         rootView.onDropFiles = { [weak self] urls in DispatchQueue.main.async { self?.open(urls) } } // after the drop returns, so Finder is not held
         rootView.status.onClick = { [weak self] c in

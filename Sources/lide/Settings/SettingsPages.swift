@@ -133,7 +133,7 @@ extension SettingsWindow {
             row("Word wrap", "Wrap long lines at the window edge instead of scrolling sideways.", toggle(Prefs.wordWrap, #selector(wrapChanged))),
             row("Auto close brackets", "Typing ( [ { or a quote adds the closing one.", toggle(Prefs.autoClosePairs, #selector(pairsChanged))),
         ]), ("On save", [
-            row("Format on save", "Ask the language server to format the file when you save.", toggle(Prefs.formatOnSave, #selector(formatChanged))),
+            row("Format on save", "Format the file when you save: with the project's Biome or Ruff when it has their config (fixes too), else the language server.", toggle(Prefs.formatOnSave, #selector(formatChanged))),
             row("Trim trailing whitespace", "On save, remove spaces and tabs at line ends (not in Markdown).", toggle(Prefs.trimTrailingWhitespace, #selector(trimChanged))),
             row("Insert final newline", "On save, end the file with a line break.", toggle(Prefs.insertFinalNewline, #selector(finalNewlineChanged))),
         ])]

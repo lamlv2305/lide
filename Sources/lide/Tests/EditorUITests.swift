@@ -103,6 +103,7 @@ func editorUISelfTest() {
     homeSelfTest()
     treeActionsSelfTest()
     minimapSelfTest()
+    fixOnSaveSelfTest()
     settingsSelfTest()
     serversSelfTest()
     lspFeaturesSelfTest()

@@ -57,9 +57,9 @@ final class StatusBar: StyledView {
         ].filter { !$0.text.isEmpty }
     }
 
-    func flash(_ s: String) {
+    func flash(_ s: String, for seconds: Double = 3) {
         note = s
-        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in if self?.note == s { self?.note = "" } }
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [weak self] in if self?.note == s { self?.note = "" } }
     }
 
     private static func width(_ it: Item) -> CGFloat {
