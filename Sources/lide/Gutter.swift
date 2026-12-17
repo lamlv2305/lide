@@ -36,12 +36,16 @@ final class OverlayScrollView: NSScrollView {
 
     override func tile() {
         let was = atLeftEdge
+        // with the map, super sets the clip full width and then it is narrowed: two frame changes, each one a fitWidth and a new
+        // tile (a loop that froze the app). Quiet while tiling; turning posts back on sends one notice if the frame really changed.
+        if side != nil { contentView.postsFrameChangedNotifications = false }
         super.tile()
         if let side { // the clip gives up the map's width on the right
             var c = contentView.frame
             c.size.width = max(0, c.width - side.frame.width)
             contentView.frame = c
             side.frame = NSRect(x: c.maxX, y: c.minY, width: side.frame.width, height: c.height)
+            contentView.postsFrameChangedNotifications = true
         }
         if was, !atLeftEdge {
             contentView.scroll(to: NSPoint(x: -contentView.contentInsets.left, y: contentView.bounds.origin.y))
