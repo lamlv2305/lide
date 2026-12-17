@@ -27,6 +27,7 @@ final class SettingsWindow: NSObject, NSTableViewDataSource, NSTableViewDelegate
     var onChange: () -> Void = {} // an editor or appearance setting changed
     var onThemeChange: () -> Void = {} // a theme pick changed: colors only, no font work
     var onEditServers: () -> Void = {}
+    var onEditServerSettings: (String) -> Void = { _ in } // a file name in ~/.config/lide/lsp (go, typescript…)
     var onOpenThemes: () -> Void = {}
     private(set) var window: NSWindow?
     let sidebar = NSTableView()

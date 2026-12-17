@@ -169,11 +169,14 @@ extension SettingsWindow {
                 }
                 buttons += [button("Guide", #selector(openGuide(_:))), button("Choose…", #selector(chooseServer(_:)))]
             }
+            let files = ServerSettings.names(s.cmd)
+            if !files.isEmpty { buttons.append(button("Settings", #selector(editServerSettings(_:)))) }
+            let bad = files.compactMap { n in ServerSettings.errors[n].map { "\(n).json not used: \($0)" } }
             let bs = NSStackView(views: buttons)
             bs.spacing = 6
             bs.setHuggingPriority(.required, for: .horizontal)
             bs.setContentCompressionResistancePriority(.required, for: .horizontal)
-            list.append(row(s.cmd, note, buttons.isEmpty ? nil : bs, icon: icon, extra: extra))
+            list.append(row(s.cmd, ([note] + bad).joined(separator: " · "), buttons.isEmpty ? nil : bs, icon: icon, extra: extra, error: !bad.isEmpty))
         }
         for s in UserServers.list {
             let exe = checking ? nil : LSPHub.shared.find(s.command)

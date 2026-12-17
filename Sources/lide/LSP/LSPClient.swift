@@ -20,7 +20,8 @@ final class LSPClient {
     }
 
     let exe: String // full path of the server binary, as found on PATH
-    private let args: [String], root: URL, path: [String], options: [String: Any]
+    private let args: [String], root: URL, path: [String]
+    var options: [String: Any] // initializationOptions; also the answer to workspace/configuration
     private(set) var failure: String? // why it is down: the server's answer to initialize, or how it exited
     var lastError: String? // message of the latest error reply
     private var proc = Process()

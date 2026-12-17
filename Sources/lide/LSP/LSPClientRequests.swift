@@ -169,7 +169,7 @@ extension LSPClient {
     private func answer(_ method: String, _ id: Any, _ params: Any?) {
         var result: Any = NSNull()
         if method == "workspace/configuration", let items = (params as? [String: Any])?["items"] as? [Any] {
-            result = items.map { _ in ["semanticTokens": true] }
+            result = items.map { _ in self.options.merging(["semanticTokens": true]) { a, _ in a } } // same settings as at start: gopls reads both
         } else if method == "workspace/semanticTokens/refresh" { // the server's colors changed (spec); sourcekit-lsp was not seen sending it
             for od in open.values { if let d = od.doc { requestTokens(d) } }
         } else if method == "workspace/applyEdit" {

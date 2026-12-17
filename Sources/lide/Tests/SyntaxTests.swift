@@ -26,6 +26,26 @@ func syntaxSelfTest() {
     precondition(tsDoc.server?.cmd == "typescript-language-server" && tsDoc.lspId == "javascript", "a language picked from the status bar wins")
     precondition(Doc(url: URL(fileURLWithPath: "/tmp/a.go"), text: "").server?.cmd == "gopls" && Doc(url: URL(fileURLWithPath: "/tmp/a.kt"), text: "").server == nil, "others untouched")
     UserServers.list = savedUser
+    // ~/.config/lide/lsp/<language>.json: built-in defaults, a file's keys win, one file per server family, broken files not used
+    precondition(ServerSettings.defaults.values.allSatisfy { ServerSettings.parse(Data($0.utf8)).1 == nil }, "default server settings parse")
+    precondition(ServerSettings.names("typescript-language-server") == ["typescript"] && ServerSettings.names("clangd") == ["c"] && ServerSettings.names("gopls") == ["go"], "file names")
+    let savedSet = ServerSettings.user, savedDir = ServerSettings.dir
+    ServerSettings.user = [:]
+    precondition(ServerSettings.for("gopls")["staticcheck"] as? Bool == true && ServerSettings.for("nope").isEmpty, "gopls staticcheck on by default")
+    let setDir = FileManager.default.temporaryDirectory.appendingPathComponent("lide-lsp-settings-\(getpid())")
+    try? FileManager.default.createDirectory(at: setDir, withIntermediateDirectories: true)
+    ServerSettings.dir = setDir
+    try? #"{"staticcheck": false}"#.write(to: setDir.appendingPathComponent("go.json"), atomically: true, encoding: .utf8)
+    try? #"{"tsserver": {"logVerbosity": "off"}}"#.write(to: setDir.appendingPathComponent("typescript.json"), atomically: true, encoding: .utf8)
+    try? "[1".write(to: setDir.appendingPathComponent("rust.json"), atomically: true, encoding: .utf8)
+    precondition(ServerSettings.load() && !ServerSettings.load(), "loads once, then nothing changed")
+    precondition(ServerSettings.for("gopls")["staticcheck"] as? Bool == false && ServerSettings.for("gopls")["analyses"] != nil
+                 && ServerSettings.for("typescript-language-server")["tsserver"] != nil, "a file's keys win, the rest stays")
+    precondition(ServerSettings.errors == ["rust": "not valid JSON"] && ServerSettings.for("rust-analyzer").isEmpty, "a broken file is not used: \(ServerSettings.errors)")
+    try? FileManager.default.removeItem(at: setDir)
+    ServerSettings.dir = savedDir
+    ServerSettings.user = savedSet
+    precondition(ServerSettings.parse(Data("[]".utf8)).1 == "must be an object of settings", "bad server settings file")
     precondition(UserServers.parse(Data(#"[{"extensions": ["kt"]}]"#.utf8)).1 == #"entry [0] has no "command""#, "missing key")
     precondition(UserServers.parse(Data(#"[{"extensions": "kt", "command": "k", "languageId": "kotlin"}]"#.utf8)).1 == "wrong type at [0].extensions", "wrong type")
     precondition(UserServers.parse(Data("{".utf8)).1?.hasPrefix("not valid JSON") == true && UserServers.parse(Data("{}".utf8)).1 == "the file must be a list of servers", "not a list")
