@@ -36,5 +36,18 @@ func featuresSelfTest() {
     area.close(a)
     area.goBack(); area.goBack()
     precondition(area.current?.url.lastPathComponent == "a.go" && area.current?.textView.selectedRange().location == 5, "back into a closed file opens it")
+    // symbol highlight: decode, boxes kept while the caret stays on the name, dropped on an edit
+    let hl = LSPDecode.highlights([["range": ["start": ["line": 0, "character": 1], "end": ["line": 0, "character": 3]], "kind": 2], ["kind": 1]])
+    precondition(hl.count == 1 && hl[0].end.col == 3, "highlights decode: \(hl)")
+    let cur = area.current!, ctv = cur.textView as! EditorTextView
+    ctv.setSelectedRange(NSRange(location: 1, length: 0))
+    ctv.setSymbolMarks([NSRange(location: 0, length: 7), NSRange(location: 20, length: 1)])
+    ctv.setSelectedRange(NSRange(location: 3, length: 0))
+    precondition(ctv.symbolMarks.count == 2, "caret still on the name: boxes stay")
+    ctv.setSelectedRange(NSRange(location: 9, length: 0))
+    precondition(ctv.symbolMarks.isEmpty, "caret left the name: boxes go")
+    ctv.setSymbolMarks([NSRange(location: 0, length: 7)])
+    ctv.insertText("x", replacementRange: NSRange(location: 0, length: 0))
+    precondition(ctv.symbolMarks.isEmpty, "an edit drops the boxes")
     print("features selftest ok")
 }

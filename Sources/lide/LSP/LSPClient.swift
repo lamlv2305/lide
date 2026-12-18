@@ -101,6 +101,7 @@ final class LSPClient {
                     "hover": ["contentFormat": ["markdown", "plaintext"]],
                     "completion": ["completionItem": ["snippetSupport": false, "documentationFormat": ["plaintext"]]],
                     "references": [:],
+                    "documentHighlight": [:],
                     "codeAction": ["codeActionLiteralSupport": ["codeActionKind": ["valueSet": ["", "quickfix", "refactor", "refactor.extract", "refactor.inline", "refactor.rewrite", "source", "source.organizeImports", "source.fixAll"]]],
                                    "isPreferredSupport": true, "disabledSupport": true],
                     "rename": ["prepareSupport": false],

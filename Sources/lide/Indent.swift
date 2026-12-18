@@ -149,6 +149,7 @@ final class EditorTextView: NSTextView {
     var extraCarets: [Int] = [] // carets after the first when several are empty (NSTextView can't hold them)
     var settingCarets = false
     var linkRange: NSRange? // the word underlined while Cmd is held over it (EditorLink.swift)
+    var symbolMarks: [NSRange] = [] // the name under the caret, everywhere in the file (EditorHighlight.swift)
     var linkProbe: (range: NSRange, version: Int, ok: Bool?)? // the server's answer for the word under the pointer; nil ok: asked, no answer yet
 
     /// VS Code dark: editorIndentGuide.background; on a light editor the same line in black.
@@ -240,6 +241,7 @@ final class EditorTextView: NSTextView {
 
     override func drawBackground(in rect: NSRect) {
         super.drawBackground(in: rect)
+        drawSymbolMarks(in: rect)
         drawSquiggles(in: rect)
         drawDiagMessages(in: rect)
         drawBracketMatch(in: rect)

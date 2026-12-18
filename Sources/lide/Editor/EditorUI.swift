@@ -46,6 +46,7 @@ final class EditorUIState {
     // go back / forward (EditorNav.swift)
     var back: [NavSpot] = []
     var forward: [NavSpot] = []
+    var highlightWork: DispatchWorkItem? // the documentHighlight question, once the caret rests
 }
 
 // MARK: text helpers

@@ -146,12 +146,14 @@ extension EditorArea {
         (d.textView as? EditorTextView)?.updateBracketMatch()
         guard d === current else { return }
         emitStatus()
+        symbolHighlightSoon(d)
         if ui.sig != nil { requestSignature(d) } // closes once the caret leaves the call
         if ui.list != nil { refilterCompletion(d) }
     }
 
     func textChanged(_ d: Doc) {
         closeHover()
+        (d.textView as? EditorTextView)?.setSymbolMarks([]) // the boxes would drift; asked again when the caret rests
         if ui.list != nil {
             if ui.incomplete { triggerCompletion() } else { refilterCompletion(d) }
         } else if NSApp?.currentEvent?.type == .keyDown, !d.large, d.lsp != nil {

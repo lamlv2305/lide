@@ -71,6 +71,11 @@ extension LSPClient {
         fileRequest("formatting", "textDocument/formatting", url, extra: ["options": ["tabSize": tabSize, "insertSpaces": spaces]], decode: LSPDecode.textEdits, done: done)
     }
 
+    /// The other places of the name at the position, in this file.
+    func documentHighlight(url: URL, line: Int, col: Int, done: @escaping ([LSPRange]) -> Void) {
+        docRequest("highlight", "textDocument/documentHighlight", url, line, col, decode: LSPDecode.highlights, done: done)
+    }
+
     func signatureHelp(url: URL, line: Int, col: Int, done: @escaping (LSPSignature?) -> Void) {
         docRequest("signature", "textDocument/signatureHelp", url, line, col, decode: LSPDecode.signature, done: done)
     }

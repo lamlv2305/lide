@@ -147,6 +147,11 @@ func lspCheck(_ path: String) -> Never {
     let hv = hoverText ?? nil
     report("hover", gotHover && !(hv ?? "").isEmpty, gotHover ? "\((hv ?? "(none)").prefix(60).replacingOccurrences(of: "\n", with: " "))" : "no reply in 30 s")
 
+    var marks: [LSPRange]?
+    client.documentHighlight(url: url, line: onUse.line, col: onUse.col) { marks = $0 }
+    let gotMarks = lspWait(30) { marks != nil }
+    report("documentHighlight", gotMarks && (marks?.count ?? 0) >= 2, gotMarks ? "\(marks!.count) places, want the declaration and the use" : "no reply in 30 s")
+
     var comp: LSPCompletionList?
     let cp = idx.position(use.location + (plan.name as NSString).length - 3)
     client.completion(url: url, line: cp.line, col: cp.col) { comp = $0 }
