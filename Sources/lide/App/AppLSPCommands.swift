@@ -90,9 +90,8 @@ extension AppDelegate {
         let ver = d.version
         c.codeActions(url: d.url, range: range, diagnostics: diags) { [weak self] actions in
             guard let self, d.version == ver else { return }
-            let list = actions.filter { !$0.disabled }.enumerated().sorted {
-                ($0.element.preferred ? 0 : 1, $0.element.kind.hasPrefix("quickfix") ? 0 : 1, $0.offset) < ($1.element.preferred ? 0 : 1, $1.element.kind.hasPrefix("quickfix") ? 0 : 1, $1.offset)
-            }.map(\.element)
+            func rank(_ a: LSPCodeAction) -> Int { a.preferred ? 0 : a.kind.hasPrefix("quickfix") ? 1 : a.kind.hasPrefix("refactor") ? 2 : 3 } // gopls' Fill struct above its Browse… actions
+            let list = actions.filter { !$0.disabled }.enumerated().sorted { (rank($0.element), $0.offset) < (rank($1.element), $1.offset) }.map(\.element)
             let rows = list.enumerated().map { i, x in ListRow(title: x.title, hint: x.kind, tag: i) }
             self.palettes.show(in: self.rootView, placeholder: list.isEmpty ? "No quick fixes here" : "Quick fix…", items: rows) { [weak self] i in
                 guard let self, i < self.palettes.panel.shown.count else { return }
