@@ -70,19 +70,20 @@ Any language server can be added in `~/.config/lide/servers.json` (Settings > La
 
 ### Server settings
 
-Settings for a server go in `~/.config/lide/lsp/<language>.json`, for example `go.json` or `swift.json` (the Settings button on each server row opens it). They are sent to the server as its settings, so the keys are the server's own. lide ships one default, for `gopls`: it runs [staticcheck](https://staticcheck.dev), with the same checks the staticcheck command has on by default, and it sends inlay hints (parameter names, variable types, constant values). To turn them off:
+Settings for a server go in `~/.config/lide/lsp/<language>.json`, for example `go.json` or `swift.json` (the Settings button on each server row opens it). They are sent to the server as its settings, so the keys are the server's own. lide ships one default, for `gopls`: it runs [staticcheck](https://staticcheck.dev), with the same checks the staticcheck command has on by default, and it sends inlay hints (parameter names, variable types, constant values) when View > Inlay Hints is on (off by default). To turn staticcheck off:
 
 ```json
-{ "staticcheck": false, "hints": {} }
+{ "staticcheck": false }
 ```
 
-Other servers send inlay hints with their own settings, for example `includeInlayParameterNameHints` for `typescript-language-server` in `typescript.json`. View > Inlay Hints turns them all off.
+Other servers send inlay hints with their own settings, for example `includeInlayParameterNameHints` for `typescript-language-server` in `typescript.json`.
 
 ### Editing
 
 - **Go Back / Go Forward** (Ctrl - / Ctrl Shift -) return to where you were before go to definition, find references, a search result, go to line or F8.
 - **Folding**: arrows in the gutter, or View > Fold (Opt Cmd [), Unfold (Opt Cmd ]), Fold All, Unfold All. Regions follow the indentation, like VS Code without a server.
 - **Split Editor** (Cmd \\) shows the current file on the right too. Switch tabs on the left to see two files side by side, or edit one file in two places. Press it again on the file shown at right to close the split.
+- **Quick Fix** (Cmd .) lists the server's fixes and refactors at the caret. In Go, with the caret inside an empty struct literal such as `User{}`, pick "Fill User" to fill every field.
 - **The name under the caret** is boxed everywhere in the file, when the language server supports it.
 - **Git**: View > Inline Git Blame shows who last changed the caret's line, and when. Edit > Show Changes opens the file's diff against git in a tab.
 

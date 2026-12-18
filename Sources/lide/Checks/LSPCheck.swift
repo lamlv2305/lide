@@ -157,6 +157,8 @@ func lspCheck(_ path: String) -> Never {
     let gotHints = lspWait(30) { hints != nil }
     report("inlayHints", gotHints, gotHints ? "\(hints!.count) hints\(hints!.first.map { ", first: \($0.label) at line \($0.pos.line + 1)" } ?? "")" : "no reply in 30 s")
 
+    if plan.langId == "go" { goActionsCheck(client, d, url, report) }
+
     var comp: LSPCompletionList?
     let cp = idx.position(use.location + (plan.name as NSString).length - 3)
     client.completion(url: url, line: cp.line, col: cp.col) { comp = $0 }

@@ -22,7 +22,7 @@ struct LSPInlayHint: Equatable {
 
 extension Prefs {
     static var inlayHints: Bool {
-        get { UserDefaults.standard.object(forKey: "inlayHints") as? Bool ?? true }
+        get { UserDefaults.standard.object(forKey: "inlayHints") as? Bool ?? false } // off by default: View > Inlay Hints
         set { UserDefaults.standard.set(newValue, forKey: "inlayHints") }
     }
 }
