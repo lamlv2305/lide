@@ -57,12 +57,16 @@ final class OverlayScrollView: NSScrollView {
 /// Line numbers plus VS Code style change bars, drawn left of the editor.
 final class Gutter: NSRulerView {
     weak var doc: Doc?
-    init(doc: Doc) {
+    convenience init(doc: Doc) { self.init(doc: doc, scroll: doc.scroll, client: doc.textView) }
+
+    /// client: the file's own text view, or the split's second view on the same text.
+    init(doc: Doc, scroll: NSScrollView, client: NSTextView) {
         self.doc = doc
-        super.init(scrollView: doc.scroll, orientation: .verticalRuler)
-        clientView = doc.textView
+        super.init(scrollView: scroll, orientation: .verticalRuler)
+        clientView = client
         ruleThickness = 40
     }
+    private var tv: NSTextView? { clientView as? NSTextView ?? doc?.textView }
 
     required init(coder: NSCoder) { fatalError() }
 
@@ -116,8 +120,7 @@ final class Gutter: NSRulerView {
 
     /// A click on a fold arrow folds or opens; on a change bar: what git had there, and Revert.
     override func mouseDown(with e: NSEvent) {
-        guard let d = doc else { return }
-        let tv = d.textView
+        guard let d = doc, let tv else { return }
         let i = tv.characterIndexForInsertion(at: tv.convert(convert(e.locationInWindow, from: nil), from: self))
         let line = Doc.lineIndex(d.starts, min(i, d.ns.length))
         if convert(e.locationInWindow, from: nil).x >= ruleThickness - Gutter.foldW { onFold?(line); return }
@@ -129,8 +132,7 @@ final class Gutter: NSRulerView {
     override func drawHashMarksAndLabels(in rect: NSRect) {
         Theme.background.setFill()
         bounds.fill()
-        guard let d = doc, let lm = d.textView.layoutManager, let tc = d.textView.textContainer else { return }
-        let tv = d.textView
+        guard let d = doc, let tv, let lm = tv.layoutManager, let tc = tv.textContainer else { return }
         let ns = d.ns
         let starts = d.starts
         var visible = tv.visibleRect

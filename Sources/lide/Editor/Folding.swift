@@ -72,12 +72,13 @@ extension Doc: NSLayoutManagerDelegate {
     }
 
     private func relayout(_ r: NSRange) {
-        guard let lm = textView.layoutManager else { return }
         let r = NSIntersectionRange(NSRange(location: r.location, length: r.length + 1), NSRange(location: 0, length: ns.length))
-        lm.invalidateGlyphs(forCharacterRange: r, changeInLength: 0, actualCharacterRange: nil)
-        lm.invalidateLayout(forCharacterRange: r, actualCharacterRange: nil)
-        textView.needsDisplay = true
-        gutter?.needsDisplay = true
+        for lm in textView.textStorage?.layoutManagers ?? [] { // the split's view too
+            lm.invalidateGlyphs(forCharacterRange: r, changeInLength: 0, actualCharacterRange: nil)
+            lm.invalidateLayout(forCharacterRange: r, actualCharacterRange: nil)
+            lm.firstTextView?.needsDisplay = true
+            (lm.firstTextView?.enclosingScrollView?.verticalRulerView)?.needsDisplay = true
+        }
     }
 
     /// From didProcessEditing: folds after the edit move, folds it touches open.

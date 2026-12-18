@@ -196,6 +196,7 @@ extension EditorArea {
         problems[url] = list.isEmpty ? nil : list
         guard let d = docs.first(where: { sameFile($0.url, url) }) else { return }
         applyDiagnostics(d, list)
+        if splitPane?.doc === d { paintPane() }
         if d === current { emitStatus() }
     }
 

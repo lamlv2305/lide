@@ -98,6 +98,8 @@ extension AppDelegate {
             hints,
             blame,
             .separator(),
+            item("Split Editor", #selector(toggleSplit(_:)), "\\"),
+            .separator(),
             item("Fold", #selector(fold(_:)), "[", [.command, .option]),
             item("Unfold", #selector(unfold(_:)), "]", [.command, .option]),
             item("Fold All", #selector(foldAll(_:)), ""),

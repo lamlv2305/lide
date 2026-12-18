@@ -62,6 +62,7 @@ extension EditorArea {
             v.frame = host.bounds
             v.autoresizingMask = [.width, .height]
             host.addSubview(v)
+            layoutSplit(v)
             ((v as? NSScrollView)?.documentView)?.frame = NSRect(origin: .zero, size: (v as! NSScrollView).contentSize)
             current = d
             v.window?.makeFirstResponder(v)
@@ -72,6 +73,7 @@ extension EditorArea {
         d.scroll.frame = host.bounds
         d.scroll.autoresizingMask = [.width, .height]
         host.addSubview(d.scroll)
+        layoutSplit(d.scroll)
         d.fitWidth()
         if !d.placed { // first show: start at the left edge, next to the gutter
             d.placed = true
@@ -102,6 +104,7 @@ extension EditorArea {
             tv.needsDisplay = true
         }
         closePopups()
+        splitPane?.refresh()
         minimap.redrawAll()
         if let d = current { paintMatches(d) }
     }
@@ -110,6 +113,7 @@ extension EditorArea {
     /// The regex runs off the main thread when the range is big; colors are applied on main.
     /// Languages with a grammar go through paintSyntax.
     func paint(_ d: Doc) {
+        if splitPane?.doc === d { paintPane() }
         if d.lang?.pack.ts != nil { paintSyntax(d); return }
         guard let ts = d.textView.textStorage else { return }
         let t0 = Date()

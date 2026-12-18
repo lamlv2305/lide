@@ -51,6 +51,7 @@ func featuresSelfTest() {
     precondition(ctv.symbolMarks.isEmpty, "an edit drops the boxes")
     inlayHintsSelfTest(area)
     foldSelfTest(area)
+    splitSelfTest(area)
     gitFeaturesSelfTest(area, dir)
     print("features selftest ok")
 }

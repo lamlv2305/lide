@@ -134,7 +134,7 @@ extension EditorArea {
         formatDocument(c, then: once)
         DispatchQueue.main.asyncAfter(deadline: .now() + 2, execute: once)
     }
-    func applyFont() { docs.forEach { $0.applyFont() }; emitStatus() } // tab size and indent shown in the status bar
+    func applyFont() { docs.forEach { $0.applyFont() }; splitPane?.refresh(); emitStatus() } // tab size and indent shown in the status bar
     func closeCurrent() { if let c = current { close(c) } }
 
     @discardableResult
@@ -153,6 +153,7 @@ extension EditorArea {
         }
         guard let i = docs.firstIndex(where: { $0 === d }) else { return true }
         d.cancelled = true
+        if let p = splitPane, p.doc === d { p.detach(); splitPane = nil }
         if d === current { closePopups() }
         LSPHub.shared.closed(d)
         docs.remove(at: i)

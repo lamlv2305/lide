@@ -182,6 +182,7 @@ extension AppDelegate {
         sender.state = Prefs.inlayHints ? .on : .off
         editor.inlayHintsChanged()
     }
+    @objc func toggleSplit(_ sender: Any?) { editor.toggleSplit() }
     @objc func fold(_ sender: Any?) { editor.foldAtCaret() }
     @objc func unfold(_ sender: Any?) { editor.unfoldAtCaret() }
     @objc func foldAll(_ sender: Any?) { editor.foldAll() }
