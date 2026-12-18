@@ -171,6 +171,12 @@ extension AppDelegate {
     @objc func revertChange(_ sender: Any?) { editor.revertAtCaret() }
     @objc func closeTab(_ sender: Any?) { editor.closeCurrent() }
     @objc func nextTab(_ sender: Any?) { editor.cycle(1) }
+    @objc func showChanges(_ sender: Any?) { editor.showChanges() }
+    @objc func toggleBlame(_ sender: NSMenuItem) {
+        Prefs.inlineBlame.toggle()
+        sender.state = Prefs.inlineBlame ? .on : .off
+        if let d = editor.current { editor.blameSoon(d) }
+    }
     @objc func goBack(_ sender: Any?) { editor.goBack() }
     @objc func goForward(_ sender: Any?) { editor.goForward() }
 

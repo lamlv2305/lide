@@ -147,6 +147,7 @@ extension EditorArea {
         guard d === current else { return }
         emitStatus()
         symbolHighlightSoon(d)
+        blameSoon(d)
         if ui.sig != nil { requestSignature(d) } // closes once the caret leaves the call
         if ui.list != nil { refilterCompletion(d) }
     }

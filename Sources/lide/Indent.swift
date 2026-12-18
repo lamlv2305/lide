@@ -149,6 +149,7 @@ final class EditorTextView: NSTextView {
     var extraCarets: [Int] = [] // carets after the first when several are empty (NSTextView can't hold them)
     var settingCarets = false
     var linkRange: NSRange? // the word underlined while Cmd is held over it (EditorLink.swift)
+    var blame: (line: Int, version: Int, text: String)? // inline blame of the caret's line (EditorGit.swift)
     var symbolMarks: [NSRange] = [] // the name under the caret, everywhere in the file (EditorHighlight.swift)
     var linkProbe: (range: NSRange, version: Int, ok: Bool?)? // the server's answer for the word under the pointer; nil ok: asked, no answer yet
 
@@ -245,6 +246,7 @@ final class EditorTextView: NSTextView {
         drawSquiggles(in: rect)
         drawDiagMessages(in: rect)
         drawBracketMatch(in: rect)
+        drawBlame(in: rect)
         guard Prefs.indentGuides, let d = doc, let lm = layoutManager, let tc = textContainer else { return }
         let ns = d.ns
         guard ns.length > 0 else { return }

@@ -72,12 +72,21 @@ enum Highlighter {
     static let c = basic(cWords, line: "//", singleQuote: true, extra: [preproc])
     static let cpp = basic(cWords + " class namespace template typename public private protected virtual override new delete this nullptr using try catch throw constexpr noexcept explicit friend operator mutable static_cast dynamic_cast reinterpret_cast const_cast", line: "//", singleQuote: true, extra: [preproc])
 
-    /// Regex colors for Markdown, C and C++; every other language has a tree-sitter grammar (Languages.swift).
+    /// Added lines in the string color, removed ones in the error color, hunk and file headers on top.
+    static let diff: [Rule] = [
+        Rule(#"^\+.*$"#, Theme.string, lines: true),
+        Rule(#"^-.*$"#, Style.dyn { $0.error }, lines: true),
+        Rule(#"^@@.*?@@"#, Theme.type, lines: true),
+        Rule(#"^(?:diff |index |--- |\+\+\+ ).*$"#, Theme.comment, lines: true),
+    ]
+
+    /// Regex colors for Markdown, C, C++ and diffs; every other language has a tree-sitter grammar (Languages.swift).
     static func spans(_ s: String, _ lang: Lang) -> [(NSRange, NSColor)] {
         let rules: [Rule] = switch lang {
         case .md: md
         case .c: c
         case .cpp: cpp
+        case .diff: diff
         default: []
         }
         let full = NSRange(location: 0, length: (s as NSString).length)

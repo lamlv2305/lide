@@ -49,5 +49,6 @@ func featuresSelfTest() {
     ctv.setSymbolMarks([NSRange(location: 0, length: 7)])
     ctv.insertText("x", replacementRange: NSRange(location: 0, length: 0))
     precondition(ctv.symbolMarks.isEmpty, "an edit drops the boxes")
+    gitFeaturesSelfTest(area, dir)
     print("features selftest ok")
 }

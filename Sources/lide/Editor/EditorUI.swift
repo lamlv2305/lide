@@ -46,6 +46,7 @@ final class EditorUIState {
     // go back / forward (EditorNav.swift)
     var back: [NavSpot] = []
     var forward: [NavSpot] = []
+    var blameWork: DispatchWorkItem? // inline blame, once the caret rests
     var highlightWork: DispatchWorkItem? // the documentHighlight question, once the caret rests
 }
 
@@ -174,6 +175,7 @@ func languageName(_ l: Lang) -> String {
     case .ruby: "Ruby"
     case .zig: "Zig"
     case .bash: "Shell Script"
+    case .diff: "Diff"
     }
 }
 

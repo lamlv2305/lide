@@ -68,6 +68,7 @@ extension AppDelegate {
             item("Format Document", #selector(formatDocument(_:)), "f", [.option, .shift]),
             item("Quick Fix…", #selector(quickFix(_:)), "."),
             item("Revert Change", #selector(revertChange(_:)), "z", [.command, .option]),
+            item("Show Changes", #selector(showChanges(_:)), ""),
             .separator(),
             item("Add Next Occurrence", #selector(EditorTextView.addNextOccurrence(_:)), "d"),
             item("Select All Occurrences", #selector(EditorTextView.selectAllOccurrences(_:)), "l", [.command, .shift]),
@@ -75,6 +76,8 @@ extension AppDelegate {
             item("Shrink Selection", #selector(EditorTextView.shrinkSelection(_:)), left, [.control, .shift, .command]),
         ])
         func fkey(_ k: Int) -> String { String(UnicodeScalar(k)!) }
+        let blame = item("Inline Git Blame", #selector(toggleBlame(_:)), "")
+        blame.state = Prefs.inlineBlame ? .on : .off
         let icons = NSMenuItem(title: "File Icons", action: nil, keyEquivalent: "")
         icons.submenu = NSMenu(title: "File Icons")
         for t in IconTheme.allCases {
@@ -89,6 +92,8 @@ extension AppDelegate {
             item("Bigger", #selector(biggerFont(_:)), "="),
             item("Smaller", #selector(smallerFont(_:)), "-"),
             item("Default Size", #selector(resetFont(_:)), "0"),
+            .separator(),
+            blame,
             .separator(),
             item("Next Tab", #selector(nextTab(_:)), "}"),
             item("Previous Tab", #selector(prevTab(_:)), "{"),
