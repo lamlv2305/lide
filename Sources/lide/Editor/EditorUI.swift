@@ -43,6 +43,12 @@ final class EditorUIState {
     var incomplete = false
     var compToken = 0
     var askedAt: Int? // word start of the completion request on its way, so typing on does not ask again
+    // go back / forward (EditorNav.swift)
+    var back: [NavSpot] = []
+    var forward: [NavSpot] = []
+    var blameWork: DispatchWorkItem? // inline blame, once the caret rests
+    var blaming = false, blameAgain = false // a git blame is running; the caret moved meanwhile
+    var highlightWork: DispatchWorkItem? // the documentHighlight question, once the caret rests
 }
 
 // MARK: text helpers
@@ -170,6 +176,7 @@ func languageName(_ l: Lang) -> String {
     case .ruby: "Ruby"
     case .zig: "Zig"
     case .bash: "Shell Script"
+    case .diff: "Diff"
     }
 }
 

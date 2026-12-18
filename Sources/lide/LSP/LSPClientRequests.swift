@@ -4,8 +4,9 @@ extension LSPClient {
     // MARK: requests (line/col are LSP positions: UTF-16 columns)
 
     /// Locations of the definition. An older request of the same kind is cancelled; an answer after a newer edit is dropped.
-    func definition(url: URL, line: Int, col: Int, done: @escaping ([LSPLocation]) -> Void) {
-        docRequest("definition", "textDocument/definition", url, line, col, decode: LSPDecode.locations, done: done)
+    /// kind: "link" for the Cmd-hover probe, so it never cancels a real go to definition.
+    func definition(url: URL, line: Int, col: Int, kind: String = "definition", done: @escaping ([LSPLocation]) -> Void) {
+        docRequest(kind, "textDocument/definition", url, line, col, decode: LSPDecode.locations, done: done)
     }
 
     func hover(url: URL, line: Int, col: Int, done: @escaping (String?) -> Void) {
@@ -68,6 +69,16 @@ extension LSPClient {
 
     func formatting(url: URL, tabSize: Int, spaces: Bool, done: @escaping ([LSPTextEdit]) -> Void) {
         fileRequest("formatting", "textDocument/formatting", url, extra: ["options": ["tabSize": tabSize, "insertSpaces": spaces]], decode: LSPDecode.textEdits, done: done)
+    }
+
+    func inlayHints(url: URL, range: LSPRange, done: @escaping ([LSPInlayHint]) -> Void) {
+        let r: [String: Any] = ["start": ["line": range.start.line, "character": range.start.col], "end": ["line": range.end.line, "character": range.end.col]]
+        fileRequest("inlayHint", "textDocument/inlayHint", url, extra: ["range": r], decode: LSPDecode.inlayHints, done: done)
+    }
+
+    /// The other places of the name at the position, in this file.
+    func documentHighlight(url: URL, line: Int, col: Int, done: @escaping ([LSPRange]) -> Void) {
+        docRequest("highlight", "textDocument/documentHighlight", url, line, col, decode: LSPDecode.highlights, done: done)
     }
 
     func signatureHelp(url: URL, line: Int, col: Int, done: @escaping (LSPSignature?) -> Void) {
@@ -170,7 +181,7 @@ extension LSPClient {
         var result: Any = NSNull()
         if method == "workspace/configuration", let items = (params as? [String: Any])?["items"] as? [Any] {
             result = items.map { _ in self.options.merging(["semanticTokens": true]) { a, _ in a } } // same settings as at start: gopls reads both
-        } else if method == "workspace/semanticTokens/refresh" { // the server's colors changed (spec); sourcekit-lsp was not seen sending it
+        } else if method == "workspace/semanticTokens/refresh" || method == "workspace/inlayHint/refresh" { // new tokens bring new hints (onTokens) // the server's colors changed (spec); sourcekit-lsp was not seen sending it
             for od in open.values { if let d = od.doc { requestTokens(d) } }
         } else if method == "workspace/applyEdit" {
             let edit = LSPDecode.workspaceEdit((params as? [String: Any])?["edit"])

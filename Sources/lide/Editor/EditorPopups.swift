@@ -16,6 +16,7 @@ extension EditorArea {
     }
 
     func jump(to loc: LSPLocation) {
+        pushNav()
         if let d = docs.first(where: { sameFile($0.url, loc.url) }) { show(d) } else { open(loc.url) }
         guard let d = docs.first(where: { sameFile($0.url, loc.url) }) else { return }
         whenLoaded(d) { [weak d] in

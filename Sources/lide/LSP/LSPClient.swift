@@ -93,7 +93,7 @@ final class LSPClient {
             "capabilities": [
                 "general": ["positionEncodings": ["utf-16"]],
                 "workspace": ["configuration": true, "workspaceFolders": true, "workspaceEdit": ["documentChanges": true],
-                              "applyEdit": true, "executeCommand": [:], "semanticTokens": ["refreshSupport": true], "symbol": ["symbolKind": ["valueSet": Array(1...26)]]],
+                              "applyEdit": true, "executeCommand": [:], "semanticTokens": ["refreshSupport": true], "inlayHint": ["refreshSupport": true], "symbol": ["symbolKind": ["valueSet": Array(1...26)]]],
                 "textDocument": [
                     "synchronization": ["dynamicRegistration": false],
                     "publishDiagnostics": ["relatedInformation": false],
@@ -101,6 +101,8 @@ final class LSPClient {
                     "hover": ["contentFormat": ["markdown", "plaintext"]],
                     "completion": ["completionItem": ["snippetSupport": false, "documentationFormat": ["plaintext"]]],
                     "references": [:],
+                    "documentHighlight": [:],
+                    "inlayHint": [:],
                     "codeAction": ["codeActionLiteralSupport": ["codeActionKind": ["valueSet": ["", "quickfix", "refactor", "refactor.extract", "refactor.inline", "refactor.rewrite", "source", "source.organizeImports", "source.fixAll"]]],
                                    "isPreferredSupport": true, "disabledSupport": true],
                     "rename": ["prepareSupport": false],

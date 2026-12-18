@@ -206,6 +206,14 @@ func treeActionsSelfTest() {
         spin(5) { !d.search.hits.isEmpty && !d.search.status.stringValue.hasPrefix("searching") }
         precondition(d.search.hits.map(\.path) == ["src/b.go"], "scoped hits: \(d.search.hits.map(\.path))")
         d.search.close()
+        d.findInFiles(nil) // src open as a second folder inside tmp: its file is searched twice by rg, listed once
+        let was = d.search.folders
+        d.search.folders = Folders([tmp, src])
+        d.search.queryChanged()
+        spin(5) { d.search.hits.count >= 2 && !d.search.status.stringValue.hasPrefix("searching") }
+        precondition(d.search.hits.map(\.path).sorted() == ["src/b.go", "\(tmp.lastPathComponent)/top.txt"].sorted(), "nested folder hits once: \(d.search.hits.map(\.path))")
+        d.search.folders = was
+        d.search.close()
     }
 
     // a folder with an unsaved file is not renamed or trashed

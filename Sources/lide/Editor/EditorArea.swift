@@ -14,6 +14,7 @@ final class EditorArea: NSObject, NSTextViewDelegate {
     var onStatus: ((StatusInfo) -> Void)?
     var onShowServers: () -> Void = {} // Settings, Language Servers page
     var current: Doc?
+    var splitPane: SplitPane? // Split Editor: a second view on the right (EditorSplit.swift)
     let ui = EditorUIState() // find, hover and completion state (EditorUI.swift; used by EditorFind/EditorPopups)
     let watcher = DiskWatcher() // reloads files other programs change (Session.swift)
     var onTabs: () -> Void = {} // tabs opened, closed or switched: the session is saved
@@ -48,7 +49,7 @@ final class EditorArea: NSObject, NSTextViewDelegate {
         ])
         tabBar.onSelect = { [weak self] i in if let self, i < self.docs.count { self.show(self.docs[i]) } }
         tabBar.onClose = { [weak self] i in if let self, i < self.docs.count { self.close(self.docs[i]) } }
-        LSPHub.shared.onTokens = { [weak self] d in self?.paint(d) }
+        LSPHub.shared.onTokens = { [weak self] d in self?.paint(d); self?.hintsSoon(d) }
         crumbs.onOpen = { [weak self] u in self?.open(u) }
         wireUI()
     }
@@ -102,6 +103,12 @@ final class EditorArea: NSObject, NSTextViewDelegate {
             guard let self, let d else { return }
             if (d.isLarge || d.syntax.ts != nil) && !d.viewportInside(d.painted) { self.paint(d) }
             if d === self.current { self.paintMatches(d) }
+            if let tv = d.textView as? EditorTextView, Prefs.inlayHints, d.lsp != nil, !d.viewportInside(tv.hintWindow) { // hints for the new window, once scrolling settles
+                tv.hintWork?.cancel()
+                let w = DispatchWorkItem { [weak self, weak d] in if let self, let d { self.hintsSoon(d) } }
+                tv.hintWork = w
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: w)
+            }
             if !d.viewportInside(d.tokenRange) { // new LSP tokens for the new window, once scrolling settles
                 d.scrollWork?.cancel()
                 let w = DispatchWorkItem { [weak d] in if let d { d.lsp?.refreshTokens(d) } }
@@ -138,6 +145,7 @@ final class EditorArea: NSObject, NSTextViewDelegate {
     }
 
     func textViewDidChangeSelection(_ n: Notification) {
+        if let p = splitPane, p.textView === n.object as AnyObject { p.textView.updateBracketMatch(); return } // the caret features follow the left side
         guard let d = doc(n.object) else { return }
         d.gutter?.needsDisplay = true
         selectionChanged(d)
@@ -153,7 +161,8 @@ final class EditorArea: NSObject, NSTextViewDelegate {
         d.gutter?.needsDisplay = true
         if Prefs.indentGuides { d.textView.setNeedsDisplay(d.textView.visibleRect) } // guides on nearby blank lines depend on this line
         let length = d.textView.textStorage!.length
-        textChanged(d)
+        if splitPane?.textView !== n.object as AnyObject { textChanged(d) } // completion and signature help follow the left side's caret
+        else { splitPane?.gutter.needsDisplay = true; (d.textView as? EditorTextView)?.setSymbolMarks([]) }
         if length <= 100_000 { diffMarks(d) } // cheap: diff now (off main), no wait
         if d.lang?.pack.ts != nil { paint(d) } // tree-sitter already reparsed in didProcessEditing: recolor the changed lines now
         d.pending?.cancel()
@@ -161,6 +170,7 @@ final class EditorArea: NSObject, NSTextViewDelegate {
             guard let self, let d else { return }
             if d.lang?.pack.ts == nil || !d.syntax.repaint.isEmpty { self.paint(d) }
             d.lsp?.refreshTokens(d) // edits already went to the server one by one; this only asks for new colors
+            self.hintsSoon(d)
             d.gutter?.updateThickness()
             if length > 100_000 && length <= 1_000_000 { self.diffMarks(d) }
         }
@@ -199,6 +209,9 @@ final class EditorArea: NSObject, NSTextViewDelegate {
         return true
     }
 
-    func doc(_ obj: Any?) -> Doc? { docs.first { $0.textView === obj as AnyObject } }
+    func doc(_ obj: Any?) -> Doc? {
+        if let p = splitPane, p.textView === obj as AnyObject { return p.doc } // the split edits the same text: same doc, same undo
+        return docs.first { $0.textView === obj as AnyObject }
+    }
 
 }

@@ -143,6 +143,14 @@ func syntaxSelfTest() {
     precondition(d3.loaded && d3.readOnlyReason == nil, "file shrank during load")
     let d4 = open("ok.txt", Data("héllo\n".utf8))
     precondition(d4.readOnlyReason == nil && d4.textView.isEditable, "valid UTF-8 stays editable")
+    // big regex-colored files: the paint window starts at a block comment or fence that opened above it
+    let cOpen = "int a;\n/* start\n" + String(repeating: "x\n", count: 1000) as NSString
+    precondition(EditorArea.blockStart(cOpen, before: cOpen.length - 2, lang: .c) == 7, "open /* above the window")
+    let cShut = "/* a */\nint b;\n" as NSString
+    precondition(EditorArea.blockStart(cShut, before: cShut.length, lang: .cpp) == cShut.length, "closed comment: no change")
+    let md = "# t\n```go\ncode\n```\ntext\n```\nmore\n" as NSString
+    precondition(EditorArea.blockStart(md, before: md.length, lang: .md) == md.range(of: "```\nmore").location, "open fence above the window")
+    precondition(EditorArea.blockStart(md, before: md.range(of: "text").location, lang: .md) == md.range(of: "text").location, "closed fence: no change")
     editorUISelfTest()
     print("syntax selftest ok")
 }

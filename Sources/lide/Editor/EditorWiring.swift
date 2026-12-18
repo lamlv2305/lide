@@ -28,6 +28,7 @@ extension EditorArea {
         tv.onCmdClick = { [weak self] i in self?.goToDefinition(at: i); return true }
         tv.onHover = { [weak self] i in self?.hoverMoved(i) }
         d.gutterMenu = { [weak self, weak d] line in d.flatMap { self?.hunkMenu($0, line: line) } }
+        d.gutter?.onFold = { [weak self, weak d] line in if let self, let d { self.toggleFold(d, line: line) } }
     }
 
     // MARK: git changes
@@ -144,14 +145,18 @@ extension EditorArea {
 
     func selectionChanged(_ d: Doc) {
         (d.textView as? EditorTextView)?.updateBracketMatch()
+        revealCaret(d)
         guard d === current else { return }
         emitStatus()
+        symbolHighlightSoon(d)
+        blameSoon(d)
         if ui.sig != nil { requestSignature(d) } // closes once the caret leaves the call
         if ui.list != nil { refilterCompletion(d) }
     }
 
     func textChanged(_ d: Doc) {
         closeHover()
+        (d.textView as? EditorTextView)?.setSymbolMarks([]) // the boxes would drift; asked again when the caret rests
         if ui.list != nil {
             if ui.incomplete { triggerCompletion() } else { refilterCompletion(d) }
         } else if NSApp?.currentEvent?.type == .keyDown, !d.large, d.lsp != nil {
@@ -191,6 +196,7 @@ extension EditorArea {
         problems[url] = list.isEmpty ? nil : list
         guard let d = docs.first(where: { sameFile($0.url, url) }) else { return }
         applyDiagnostics(d, list)
+        if splitPane?.doc === d { paintPane() }
         if d === current { emitStatus() }
     }
 

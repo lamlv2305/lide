@@ -61,6 +61,7 @@ struct LanguagePack {
         LanguagePack(lang: .ruby, extensions: ["rb", "rake", "gemspec"], lspId: "ruby", servers: [.rubyLsp], ts: .ruby, lineComment: "#", indent: 2),
         LanguagePack(lang: .zig, extensions: ["zig"], lspId: "zig", servers: [.zls], ts: .zig, lineComment: "//", indent: 4),
         LanguagePack(lang: .bash, extensions: ["sh", "bash"], lspId: "shellscript", servers: [.bashls], ts: .bash, lineComment: "#", indent: nil),
+        LanguagePack(lang: .diff, extensions: ["diff", "patch"], lspId: "diff", servers: [], ts: nil, lineComment: nil, indent: nil),
     ]
     private static let byExtension: [String: LanguagePack] = Dictionary(table.flatMap { p in p.extensions.map { ($0, p) } }) { a, _ in a }
     private static let byLang: [Lang: LanguagePack] = Dictionary(uniqueKeysWithValues: table.map { ($0.lang, $0) })
@@ -80,7 +81,7 @@ struct LanguagePack {
 
 /// A thin name for a pack; the rest of the editor keeps asking it for lspId and server.
 enum Lang: Hashable, CaseIterable {
-    case go, rust, js, jsx, ts, tsx, md, json, yaml, swift, c, cpp, python, solidity, java, lua, ruby, zig, bash
+    case go, rust, js, jsx, ts, tsx, md, json, yaml, swift, c, cpp, python, solidity, java, lua, ruby, zig, bash, diff
 
     init?(_ url: URL) {
         guard let p = LanguagePack.forExtension(url.pathExtension) else { return nil }

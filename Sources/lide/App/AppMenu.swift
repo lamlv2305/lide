@@ -68,6 +68,7 @@ extension AppDelegate {
             item("Format Document", #selector(formatDocument(_:)), "f", [.option, .shift]),
             item("Quick Fix…", #selector(quickFix(_:)), "."),
             item("Revert Change", #selector(revertChange(_:)), "z", [.command, .option]),
+            item("Show Changes", #selector(showChanges(_:)), ""),
             .separator(),
             item("Add Next Occurrence", #selector(EditorTextView.addNextOccurrence(_:)), "d"),
             item("Select All Occurrences", #selector(EditorTextView.selectAllOccurrences(_:)), "l", [.command, .shift]),
@@ -75,6 +76,10 @@ extension AppDelegate {
             item("Shrink Selection", #selector(EditorTextView.shrinkSelection(_:)), left, [.control, .shift, .command]),
         ])
         func fkey(_ k: Int) -> String { String(UnicodeScalar(k)!) }
+        let hints = item("Inlay Hints", #selector(toggleInlayHints(_:)), "")
+        hints.state = Prefs.inlayHints ? .on : .off
+        let blame = item("Inline Git Blame", #selector(toggleBlame(_:)), "")
+        blame.state = Prefs.inlineBlame ? .on : .off
         let icons = NSMenuItem(title: "File Icons", action: nil, keyEquivalent: "")
         icons.submenu = NSMenu(title: "File Icons")
         for t in IconTheme.allCases {
@@ -90,10 +95,23 @@ extension AppDelegate {
             item("Smaller", #selector(smallerFont(_:)), "-"),
             item("Default Size", #selector(resetFont(_:)), "0"),
             .separator(),
+            hints,
+            blame,
+            .separator(),
+            item("Split Editor", #selector(toggleSplit(_:)), "\\"),
+            .separator(),
+            item("Fold", #selector(fold(_:)), "[", [.command, .option]),
+            item("Unfold", #selector(unfold(_:)), "]", [.command, .option]),
+            item("Fold All", #selector(foldAll(_:)), ""),
+            item("Unfold All", #selector(unfoldAll(_:)), ""),
+            .separator(),
             item("Next Tab", #selector(nextTab(_:)), "}"),
             item("Previous Tab", #selector(prevTab(_:)), "{"),
         ])
         sub("Go", [
+            item("Back", #selector(goBack(_:)), "-", .control),
+            item("Forward", #selector(goForward(_:)), "_", .control),
+            .separator(),
             item("Go to Symbol in File…", #selector(goToSymbol(_:)), "o", [.command, .shift]),
             item("Go to Symbol in Project…", #selector(goToProjectSymbol(_:)), "t"),
             item("Find References", #selector(findReferences(_:)), fkey(NSF12FunctionKey), .shift),

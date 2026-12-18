@@ -57,6 +57,9 @@ final class Doc: NSObject, NSTextStorageDelegate {
     var diskAsked: DiskStamp? // a change on disk the user chose to ignore: not asked again
     let syntax = SyntaxState()
     var diagCounts = (errors: 0, warnings: 0) // from the last diagnostics the server published
+    var folds: [NSRange] = [] // folded text, sorted (Folding.swift)
+    var outerFolds: [NSRange] = [] // the folds no other fold holds: what is hidden, for binary search
+    var hasHints = false // some inlay hint gap may be in the text (InlayHints.swift); shared by both views of a split
     /// Tests and benches: called with every edit exactly like the LSP client is (range in new text, length change, new text of the range).
     var editHook: ((NSRange, Int, String) -> Void)?
     var editedAt = Date() // for --trace
@@ -116,7 +119,7 @@ final class Doc: NSObject, NSTextStorageDelegate {
     var onScroll: () -> Void = {}
 
     /// Above this, only the lines on screen (plus a margin) get colored, and again on scroll.
-    /// ponytail: a block comment or raw string that starts above the window is colored wrong until LSP tokens land.
+    /// The regex languages start the window at a block comment or fence that opened above it (EditorArea.blockStart).
     static let largeFile = 300_000
     var isLarge: Bool { textView.textStorage!.length > Doc.largeFile }
 
@@ -157,6 +160,7 @@ final class Doc: NSObject, NSTextStorageDelegate {
         scroll.documentView = textView
         super.init()
         (textView as? EditorTextView)?.doc = self
+        textView.layoutManager?.delegate = self // folding hides glyphs
         let g = Gutter(doc: self)
         gutter = g
         scroll.hasVerticalRuler = true
@@ -272,7 +276,8 @@ final class Doc: NSObject, NSTextStorageDelegate {
         if scroll.hasHorizontalScroller == wrap { scroll.hasHorizontalScroller = !wrap }
         // the gutter floats over the clip view and shows up as a left inset
         let fill = clip.frame.width - clip.contentInsets.left // the clip, not the scroll view: the minimap takes the right side
-        let w = wrap ? fill : max(CGFloat(widestLine + 2) * cw + 2 * textView.textContainerInset.width, fill)
+        let hints = (textView as? EditorTextView)?.hintRoom ?? 0
+        let w = wrap ? fill : max(CGFloat(widestLine + 2) * cw + 2 * textView.textContainerInset.width + hints, fill)
         if abs(textView.frame.width - w) > 0.5 { textView.frame.size.width = w }
         let fixed = clip.constrainBoundsRect(clip.bounds).origin
         if fixed != clip.bounds.origin { clip.setBoundsOrigin(fixed) }
@@ -283,6 +288,7 @@ final class Doc: NSObject, NSTextStorageDelegate {
         guard mask.contains(.editedCharacters), !loading else { return }
         let ns = ts.mutableString
         updateStarts(ns, range, delta)
+        foldsEdited(range, delta: delta)
         map?.invalidate(self, range) // not per streamed chunk: the paint after the load redraws it
         // grow the view if the edited lines got wider (never shrinks; ponytail: fine for an editor session)
         let w = Doc.widestLine(ns, in: ns.lineRange(for: range), tab: widthTab)

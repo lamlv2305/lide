@@ -48,6 +48,9 @@ enum LSPDecode {
         return s
     }
 
+    /// DocumentHighlight[] | null: just the ranges (read and write look the same here).
+    static func highlights(_ v: Any?) -> [LSPRange] { (v as? [[String: Any]] ?? []).compactMap { range($0["range"]) } }
+
     static func textEdits(_ v: Any?) -> [LSPTextEdit] {
         (v as? [[String: Any]] ?? []).compactMap { d in
             guard let r = range(d["range"]), let t = d["newText"] as? String else { return nil }

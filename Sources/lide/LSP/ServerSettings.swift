@@ -15,6 +15,7 @@ enum ServerSettings {
         "go": """
         {
           "staticcheck": true,
+          "hints": { "parameterNames": true, "assignVariableTypes": true, "rangeVariableTypes": true, "functionTypeParameters": true, "constantValues": true },
           "analyses": { "ST1000": false, "ST1003": false, "ST1016": false, "ST1020": false, "ST1021": false, "ST1022": false }
         }
 
