@@ -48,7 +48,7 @@ final class EditorArea: NSObject, NSTextViewDelegate {
         ])
         tabBar.onSelect = { [weak self] i in if let self, i < self.docs.count { self.show(self.docs[i]) } }
         tabBar.onClose = { [weak self] i in if let self, i < self.docs.count { self.close(self.docs[i]) } }
-        LSPHub.shared.onTokens = { [weak self] d in self?.paint(d) }
+        LSPHub.shared.onTokens = { [weak self] d in self?.paint(d); self?.hintsSoon(d) }
         crumbs.onOpen = { [weak self] u in self?.open(u) }
         wireUI()
     }
@@ -102,6 +102,12 @@ final class EditorArea: NSObject, NSTextViewDelegate {
             guard let self, let d else { return }
             if (d.isLarge || d.syntax.ts != nil) && !d.viewportInside(d.painted) { self.paint(d) }
             if d === self.current { self.paintMatches(d) }
+            if let tv = d.textView as? EditorTextView, Prefs.inlayHints, d.lsp != nil, !d.viewportInside(tv.hintWindow) { // hints for the new window, once scrolling settles
+                tv.hintWork?.cancel()
+                let w = DispatchWorkItem { [weak self, weak d] in if let self, let d { self.hintsSoon(d) } }
+                tv.hintWork = w
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: w)
+            }
             if !d.viewportInside(d.tokenRange) { // new LSP tokens for the new window, once scrolling settles
                 d.scrollWork?.cancel()
                 let w = DispatchWorkItem { [weak d] in if let d { d.lsp?.refreshTokens(d) } }
@@ -161,6 +167,7 @@ final class EditorArea: NSObject, NSTextViewDelegate {
             guard let self, let d else { return }
             if d.lang?.pack.ts == nil || !d.syntax.repaint.isEmpty { self.paint(d) }
             d.lsp?.refreshTokens(d) // edits already went to the server one by one; this only asks for new colors
+            self.hintsSoon(d)
             d.gutter?.updateThickness()
             if length > 100_000 && length <= 1_000_000 { self.diffMarks(d) }
         }

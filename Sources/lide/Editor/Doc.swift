@@ -272,7 +272,8 @@ final class Doc: NSObject, NSTextStorageDelegate {
         if scroll.hasHorizontalScroller == wrap { scroll.hasHorizontalScroller = !wrap }
         // the gutter floats over the clip view and shows up as a left inset
         let fill = clip.frame.width - clip.contentInsets.left // the clip, not the scroll view: the minimap takes the right side
-        let w = wrap ? fill : max(CGFloat(widestLine + 2) * cw + 2 * textView.textContainerInset.width, fill)
+        let hints = (textView as? EditorTextView)?.hintRoom ?? 0
+        let w = wrap ? fill : max(CGFloat(widestLine + 2) * cw + 2 * textView.textContainerInset.width + hints, fill)
         if abs(textView.frame.width - w) > 0.5 { textView.frame.size.width = w }
         let fixed = clip.constrainBoundsRect(clip.bounds).origin
         if fixed != clip.bounds.origin { clip.setBoundsOrigin(fixed) }

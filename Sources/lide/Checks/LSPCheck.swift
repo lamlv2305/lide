@@ -152,6 +152,11 @@ func lspCheck(_ path: String) -> Never {
     let gotMarks = lspWait(30) { marks != nil }
     report("documentHighlight", gotMarks && (marks?.count ?? 0) >= 2, gotMarks ? "\(marks!.count) places, want the declaration and the use" : "no reply in 30 s")
 
+    var hints: [LSPInlayHint]?
+    client.inlayHints(url: url, range: LSPRange(start: LSPPosition(line: 0, col: 0), end: idx.position(ns.length))) { hints = $0 }
+    let gotHints = lspWait(30) { hints != nil }
+    report("inlayHints", gotHints, gotHints ? "\(hints!.count) hints\(hints!.first.map { ", first: \($0.label) at line \($0.pos.line + 1)" } ?? "")" : "no reply in 30 s")
+
     var comp: LSPCompletionList?
     let cp = idx.position(use.location + (plan.name as NSString).length - 3)
     client.completion(url: url, line: cp.line, col: cp.col) { comp = $0 }

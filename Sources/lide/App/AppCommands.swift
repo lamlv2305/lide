@@ -177,6 +177,11 @@ extension AppDelegate {
         sender.state = Prefs.inlineBlame ? .on : .off
         if let d = editor.current { editor.blameSoon(d) }
     }
+    @objc func toggleInlayHints(_ sender: NSMenuItem) {
+        Prefs.inlayHints.toggle()
+        sender.state = Prefs.inlayHints ? .on : .off
+        editor.inlayHintsChanged()
+    }
     @objc func goBack(_ sender: Any?) { editor.goBack() }
     @objc func goForward(_ sender: Any?) { editor.goForward() }
 

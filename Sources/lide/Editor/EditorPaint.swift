@@ -144,9 +144,10 @@ extension EditorArea {
     }
 
     /// Where the regex colors must start so that text at loc is colored right: an unclosed /* (C, C++) or an open ``` fence (Markdown)
-    /// above loc, else loc. Looks back at most 500k characters.
+    /// above loc, else loc. C and C++ look back 20k characters (a 500k look back cost 5 ms a keystroke on a 1.5 MB file);
+    /// Markdown counts fences from the top. ponytail: a longer C comment above the screen is colored wrong, as before.
     static func blockStart(_ ns: NSString, before loc: Int, lang: Lang?) -> Int {
-        let lo = max(0, loc - 500_000), back = NSRange(location: lo, length: loc - lo)
+        let lo = max(0, loc - 20_000), back = NSRange(location: lo, length: loc - lo)
         switch lang {
         case .c?, .cpp?:
             let open = ns.range(of: "/*", options: [.literal, .backwards], range: back)

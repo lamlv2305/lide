@@ -71,6 +71,11 @@ extension LSPClient {
         fileRequest("formatting", "textDocument/formatting", url, extra: ["options": ["tabSize": tabSize, "insertSpaces": spaces]], decode: LSPDecode.textEdits, done: done)
     }
 
+    func inlayHints(url: URL, range: LSPRange, done: @escaping ([LSPInlayHint]) -> Void) {
+        let r: [String: Any] = ["start": ["line": range.start.line, "character": range.start.col], "end": ["line": range.end.line, "character": range.end.col]]
+        fileRequest("inlayHint", "textDocument/inlayHint", url, extra: ["range": r], decode: LSPDecode.inlayHints, done: done)
+    }
+
     /// The other places of the name at the position, in this file.
     func documentHighlight(url: URL, line: Int, col: Int, done: @escaping ([LSPRange]) -> Void) {
         docRequest("highlight", "textDocument/documentHighlight", url, line, col, decode: LSPDecode.highlights, done: done)
@@ -176,7 +181,7 @@ extension LSPClient {
         var result: Any = NSNull()
         if method == "workspace/configuration", let items = (params as? [String: Any])?["items"] as? [Any] {
             result = items.map { _ in self.options.merging(["semanticTokens": true]) { a, _ in a } } // same settings as at start: gopls reads both
-        } else if method == "workspace/semanticTokens/refresh" { // the server's colors changed (spec); sourcekit-lsp was not seen sending it
+        } else if method == "workspace/semanticTokens/refresh" || method == "workspace/inlayHint/refresh" { // new tokens bring new hints (onTokens) // the server's colors changed (spec); sourcekit-lsp was not seen sending it
             for od in open.values { if let d = od.doc { requestTokens(d) } }
         } else if method == "workspace/applyEdit" {
             let edit = LSPDecode.workspaceEdit((params as? [String: Any])?["edit"])

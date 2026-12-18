@@ -76,6 +76,8 @@ extension AppDelegate {
             item("Shrink Selection", #selector(EditorTextView.shrinkSelection(_:)), left, [.control, .shift, .command]),
         ])
         func fkey(_ k: Int) -> String { String(UnicodeScalar(k)!) }
+        let hints = item("Inlay Hints", #selector(toggleInlayHints(_:)), "")
+        hints.state = Prefs.inlayHints ? .on : .off
         let blame = item("Inline Git Blame", #selector(toggleBlame(_:)), "")
         blame.state = Prefs.inlineBlame ? .on : .off
         let icons = NSMenuItem(title: "File Icons", action: nil, keyEquivalent: "")
@@ -93,6 +95,7 @@ extension AppDelegate {
             item("Smaller", #selector(smallerFont(_:)), "-"),
             item("Default Size", #selector(resetFont(_:)), "0"),
             .separator(),
+            hints,
             blame,
             .separator(),
             item("Next Tab", #selector(nextTab(_:)), "}"),
