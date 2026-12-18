@@ -20,10 +20,14 @@ extension EditorArea {
         guard Prefs.inlineBlame, d.base != nil, d.loaded, d.ns.length <= 1_000_000, !tv.multi else { return }
         let w = DispatchWorkItem { [weak self, weak d] in
             guard let self, let d, self.current === d else { return }
+            if self.ui.blaming { self.ui.blameAgain = true; return } // one git at a time: a slow blame never piles up
+            self.ui.blaming = true
             let ver = d.version, url = d.url, text = d.textView.string
             DispatchQueue.global(qos: .utility).async {
                 let b = GitBlame.line(url, line: line, text: text)
-                DispatchQueue.main.async { [weak d] in
+                DispatchQueue.main.async { [weak self, weak d] in
+                    self?.ui.blaming = false
+                    if self?.ui.blameAgain == true, let self, let c = self.current { self.ui.blameAgain = false; self.blameSoon(c) }
                     guard let d, d.version == ver, let tv = d.textView as? EditorTextView,
                           Doc.lineIndex(d.starts, tv.selectedRange().location) == line else { return }
                     tv.setBlame(b.map { (line, ver, $0.label()) })

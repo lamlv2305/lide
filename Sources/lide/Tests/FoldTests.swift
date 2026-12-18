@@ -35,6 +35,14 @@ func foldSelfTest(_ area: EditorArea) {
     d.textView.setSelectedRange(NSRange(location: d.starts[2] + 2, length: 0)) // in "    x := 1", folded under "func a() {"
     precondition(d.folds.isEmpty, "the caret landing in a fold opens it")
     area.foldAll()
+    // a hint inside a fold gets no gap: the header line keeps its width
+    let header = d.lineEnd(1), inside = d.starts[2] + 6
+    let before = lm.lineFragmentUsedRect(forGlyphAt: lm.glyphIndexForCharacter(at: header - 1), effectiveRange: nil).width
+    let p2 = d.position(inside)
+    d.setHints([LSPInlayHint(pos: LSPPosition(line: p2["line"]!, col: p2["character"]!), label: "hidden:", padLeft: false, padRight: false)], in: NSRange(location: 0, length: d.ns.length))
+    lm.ensureLayout(for: tc)
+    precondition(d.isHidden(inside - 1) && d.textView.textStorage!.attribute(.lideHint, at: inside - 1, effectiveRange: nil) == nil, "no hint in folded text")
+    precondition(abs(lm.lineFragmentUsedRect(forGlyphAt: lm.glyphIndexForCharacter(at: header - 1), effectiveRange: nil).width - before) < 0.5, "folded header keeps its width")
     area.unfoldAll()
     d.dirty = false
     area.close(d)

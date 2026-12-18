@@ -28,6 +28,25 @@ func splitSelfTest(_ area: EditorArea) {
         precondition(area.splitPane?.doc === d && p.view.superview === area.host && other.scroll.frame.width < area.host.bounds.width, "two files side by side")
         area.show(d)
     }
+    // a hint gap is in the shared text: the right side makes room too
+    let plm = p.textView.layoutManager!, ptc = p.textView.textContainer!
+    plm.ensureLayout(for: ptc)
+    let x0 = plm.location(forGlyphAt: plm.glyphIndexForCharacter(at: 9)).x
+    d.setHints([LSPInlayHint(pos: LSPPosition(line: 0, col: 9), label: "hint", padLeft: false, padRight: false)], in: NSRange(location: 0, length: d.ns.length))
+    plm.ensureLayout(for: ptc)
+    precondition(plm.location(forGlyphAt: plm.glyphIndexForCharacter(at: 9)).x > x0 + 5 && d.hasHints, "hint gap on the right side too")
+    d.setHints([], in: NSRange(location: 0, length: d.ns.length))
+    // Save with the right side focused saves the right side's file, even when the left shows another tab
+    if let other = area.docs.first(where: { $0 !== d && $0.readOnlyReason == nil }) {
+        area.show(other)
+        p.textView.window?.makeFirstResponder(p.textView)
+        precondition(area.focused === d, "focus on the right: its file")
+        p.textView.insertText("// saved\n", replacementRange: NSRange(location: 0, length: 0))
+        let otherDirty = other.dirty
+        area.saveCurrent()
+        precondition(!d.dirty && other.dirty == otherDirty && (try? String(contentsOf: u, encoding: .utf8))?.hasPrefix("// saved") == true, "saved the right side's file")
+        area.show(d)
+    }
     area.toggleSplit()
     precondition(area.splitPane == nil && d.textView.textStorage!.layoutManagers.count == 1 && abs(d.scroll.frame.width - area.host.bounds.width) < 1, "same file again: closed")
     area.toggleSplit()

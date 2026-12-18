@@ -47,6 +47,7 @@ final class EditorUIState {
     var back: [NavSpot] = []
     var forward: [NavSpot] = []
     var blameWork: DispatchWorkItem? // inline blame, once the caret rests
+    var blaming = false, blameAgain = false // a git blame is running; the caret moved meanwhile
     var highlightWork: DispatchWorkItem? // the documentHighlight question, once the caret rests
 }
 

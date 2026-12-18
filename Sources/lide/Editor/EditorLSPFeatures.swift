@@ -69,7 +69,7 @@ extension EditorArea {
     }
 
     func formatCurrent() {
-        guard let d = current else { return }
+        guard let d = focused else { return }
         if canFormat(d) { formatDocument(d) } else { NSSound.beep() }
     }
 

@@ -149,7 +149,7 @@ final class EditorTextView: NSTextView {
     var extraCarets: [Int] = [] // carets after the first when several are empty (NSTextView can't hold them)
     var settingCarets = false
     var linkRange: NSRange? // the word underlined while Cmd is held over it (EditorLink.swift)
-    var hasHints = false, hintWindow = NSRange(location: 0, length: 0), hintRoom: CGFloat = 0, hintWork: DispatchWorkItem? // inlay hints (InlayHints.swift)
+    var hintWindow = NSRange(location: 0, length: 0), hintRoom: CGFloat = 0, hintWork: DispatchWorkItem? // inlay hints (InlayHints.swift)
     var blame: (line: Int, version: Int, text: String)? // inline blame of the caret's line (EditorGit.swift)
     var symbolMarks: [NSRange] = [] // the name under the caret, everywhere in the file (EditorHighlight.swift)
     var linkProbe: (range: NSRange, version: Int, ok: Bool?)? // the server's answer for the word under the pointer; nil ok: asked, no answer yet

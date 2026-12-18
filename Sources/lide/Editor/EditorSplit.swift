@@ -127,6 +127,12 @@ final class PaneView: NSView {
 }
 
 extension EditorArea {
+    /// The file whose view has the keyboard: the split's when its text has focus, else the current tab. Save and Format use it.
+    var focused: Doc? {
+        if let p = splitPane, p.textView.window?.firstResponder === p.textView { return p.doc }
+        return current
+    }
+
     /// Cmd-\: open the right side with the current file; with it open, show the current file there, or close it when it already does.
     func toggleSplit() {
         guard let d = current, d.viewer == nil else { closeSplit(); return }
@@ -134,6 +140,7 @@ extension EditorArea {
         closeSplit()
         let p = SplitPane(d, delegate: self)
         p.closer = { [weak self] in self?.closeSplit() }
+        p.gutter.onFold = { [weak self, weak d] line in if let self, let d { self.toggleFold(d, line: line) } }
         p.onScroll = { [weak self, weak p] in
             guard let self, let p else { return }
             if !self.paneViewportInside(p, p.painted) { self.paintPane() }

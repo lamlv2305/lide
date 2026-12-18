@@ -21,7 +21,7 @@ enum GitBlame {
         guard LSPHub.isTrusted(url), !GitStatus.definesFilter(in: dir) else { return nil }
         let p = Process(), out = Pipe(), inp = Pipe()
         p.executableURL = URL(fileURLWithPath: "/usr/bin/git")
-        p.arguments = ["-c", "core.fsmonitor=false", "-C", dir.path, "blame", "--porcelain", "-L", "\(line + 1),\(line + 1)",
+        p.arguments = ["-c", "core.fsmonitor=false", "-C", dir.path, "blame", "--no-textconv", "--porcelain", "-L", "\(line + 1),\(line + 1)",
                        "--contents", "-", "--", "./" + url.lastPathComponent]
         var env = ProcessInfo.processInfo.environment
         env["GIT_OPTIONAL_LOCKS"] = "0"

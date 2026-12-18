@@ -122,7 +122,7 @@ extension EditorArea {
 
     /// With format on save, formats first; a server that takes over 2 s does not hold the save.
     func saveCurrent() {
-        guard let c = current else { return }
+        guard let c = focused else { return }
         if saveWithTool(c, save: { [weak self, weak c] in if let self, let c { self.save(c) } }) { return } // Biome, Ruff: the project's own rules
         guard Prefs.formatOnSave, canFormat(c) else { save(c); return }
         var saved = false
@@ -135,7 +135,7 @@ extension EditorArea {
         DispatchQueue.main.asyncAfter(deadline: .now() + 2, execute: once)
     }
     func applyFont() { docs.forEach { $0.applyFont() }; splitPane?.refresh(); emitStatus() } // tab size and indent shown in the status bar
-    func closeCurrent() { if let c = current { close(c) } }
+    func closeCurrent() { if let p = splitPane, p.textView.window?.firstResponder === p.textView { closeSplit() } else if let c = current { close(c) } }
 
     @discardableResult
     func close(_ d: Doc) -> Bool {

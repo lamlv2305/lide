@@ -149,7 +149,7 @@ extension EditorArea {
 
     /// Where the regex colors must start so that text at loc is colored right: an unclosed /* (C, C++) or an open ``` fence (Markdown)
     /// above loc, else loc. C and C++ look back 20k characters (a 500k look back cost 5 ms a keystroke on a 1.5 MB file);
-    /// Markdown counts fences from the top. ponytail: a longer C comment above the screen is colored wrong, as before.
+    /// Markdown counts fences from the top (0.6 ms a keystroke on a 600 KB file). ponytail: a longer C comment above the screen is colored wrong, as before.
     static func blockStart(_ ns: NSString, before loc: Int, lang: Lang?) -> Int {
         let lo = max(0, loc - 20_000), back = NSRange(location: lo, length: loc - lo)
         switch lang {
@@ -157,7 +157,7 @@ extension EditorArea {
             let open = ns.range(of: "/*", options: [.literal, .backwards], range: back)
             guard open.location != NSNotFound else { return loc }
             let close = ns.range(of: "*/", options: [.literal, .backwards], range: back)
-            return close.location != NSNotFound && close.location > open.location ? loc : open.location
+            return close.location != NSNotFound && close.location > open.location ? loc : ns.lineRange(for: open).location // a /* in a // line or a string: the line repaints whole
         case .md?:
             let fences = Self.fence.matches(in: ns as String, range: NSRange(location: 0, length: loc)) // from the top: an odd count means inside a fence
             return fences.count % 2 == 1 ? fences.last!.range.location : loc

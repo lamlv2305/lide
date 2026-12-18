@@ -41,30 +41,47 @@ extension Doc: NSLayoutManagerDelegate {
         return false
     }
 
-    /// The outermost fold that hides the character (its header's own line break included).
+    /// The outermost fold that hides the character (its header's own line break included). Binary search.
     func foldHiding(_ i: Int) -> NSRange? {
-        var best: NSRange?
-        for f in folds {
-            if f.location > i { break }
-            if i < NSMaxRange(f), best.map({ NSMaxRange(f) > NSMaxRange($0) }) ?? true { best = f }
-        }
-        return best
+        let o = outerFolds
+        var lo = 0, hi = o.count // first fold starting after i
+        while lo < hi { let m = (lo + hi) / 2; if o[m].location <= i { lo = m + 1 } else { hi = m } }
+        return lo > 0 && i < NSMaxRange(o[lo - 1]) ? o[lo - 1] : nil
     }
 
-    func isHidden(_ i: Int) -> Bool { foldHiding(i) != nil }
+    func isHidden(_ i: Int) -> Bool { !outerFolds.isEmpty && foldHiding(i) != nil }
+
+    /// Index of the first fold starting at or after i.
+    func firstFold(from i: Int) -> Int {
+        var lo = 0, hi = folds.count
+        while lo < hi { let m = (lo + hi) / 2; if folds[m].location < i { lo = m + 1 } else { hi = m } }
+        return lo
+    }
 
     /// The fold whose header is line l.
-    func fold(onLine l: Int) -> NSRange? { let e = lineEnd(l); return folds.first { $0.location == e } }
+    func fold(onLine l: Int) -> NSRange? {
+        guard !folds.isEmpty else { return nil }
+        let e = lineEnd(l), k = firstFold(from: e)
+        return k < folds.count && folds[k].location == e ? folds[k] : nil
+    }
+
+    /// Folds sorted, and the outer ones (no other fold holds them) kept for the binary searches.
+    private func store(_ new: [NSRange]) {
+        folds = new.sorted { ($0.location, -$0.length) < ($1.location, -$1.length) }
+        var out: [NSRange] = []
+        for f in folds where out.last.map({ f.location >= NSMaxRange($0) }) ?? true { out.append(f) }
+        outerFolds = out
+    }
 
     func setFolds(_ new: [NSRange]) {
         let old = Set(folds.map { NSValue(range: $0) }), now = Set(new.map { NSValue(range: $0) })
         let changed = old.symmetricDifference(now).map(\.rangeValue)
         guard !changed.isEmpty else { return }
-        folds = new.sorted { $0.location < $1.location }
-        let ts = textView.textStorage!
-        for f in new where !old.contains(NSValue(range: f)) { // a hint inside would keep its gap on the folded line
-            ts.removeAttribute(.kern, range: f)
-            ts.removeAttribute(.lideHint, range: f)
+        store(new)
+        if hasHints, let ts = textView.textStorage { // a hint inside would keep its gap on the folded line
+            ts.beginEditing()
+            for f in new where !old.contains(NSValue(range: f)) { ts.removeAttribute(.kern, range: f); ts.removeAttribute(.lideHint, range: f) }
+            ts.endEditing()
         }
         relayout(changed.reduce(changed[0]) { NSUnionRange($0, $1) })
         let caret = textView.selectedRange().location
@@ -91,7 +108,7 @@ extension Doc: NSLayoutManagerDelegate {
             else if a >= NSMaxRange(f) { keep.append(f) }
             else { opened.append(NSRange(location: f.location, length: max(0, f.length + delta))) }
         }
-        folds = keep
+        store(keep)
         if !opened.isEmpty { DispatchQueue.main.async { [weak self] in opened.forEach { self?.relayout($0) } } } // not inside the storage's own edit
     }
 
@@ -99,9 +116,12 @@ extension Doc: NSLayoutManagerDelegate {
 
     func layoutManager(_ lm: NSLayoutManager, shouldGenerateGlyphs glyphs: UnsafePointer<CGGlyph>, properties props: UnsafePointer<NSLayoutManager.GlyphProperty>,
                        characterIndexes ci: UnsafePointer<Int>, font: NSFont, forGlyphRange r: NSRange) -> Int {
-        guard !folds.isEmpty, r.length > 0 else { return 0 }
+        guard !outerFolds.isEmpty, r.length > 0 else { return 0 }
         let first = ci[0], last = ci[r.length - 1]
-        guard folds.contains(where: { $0.location <= last && NSMaxRange($0) > first }) else { return 0 }
+        let o = outerFolds
+        var lo = 0, hi = o.count // the last fold starting at or before last must reach past first
+        while lo < hi { let m = (lo + hi) / 2; if o[m].location <= last { lo = m + 1 } else { hi = m } }
+        guard lo > 0, NSMaxRange(o[lo - 1]) > first else { return 0 }
         var p = Array(UnsafeBufferPointer(start: props, count: r.length))
         for k in 0..<r.length where isHidden(ci[k]) { p[k] = .null }
         p.withUnsafeBufferPointer { lm.setGlyphs(glyphs, properties: $0.baseAddress!, characterIndexes: ci, font: font, forGlyphRange: r) }
@@ -111,7 +131,7 @@ extension Doc: NSLayoutManagerDelegate {
     /// A hidden line break must not break the line.
     func layoutManager(_ lm: NSLayoutManager, shouldUse action: NSLayoutManager.ControlCharacterAction,
                        forControlCharacterAt i: Int) -> NSLayoutManager.ControlCharacterAction {
-        folds.isEmpty || !isHidden(i) ? action : .zeroAdvancement
+        !isHidden(i) ? action : .zeroAdvancement
     }
 
     /// Every region, nested ones too, in one pass: a stack of open headers.
@@ -173,9 +193,14 @@ extension EditorArea {
 extension EditorTextView {
     /// "⋯" after each folded header in view.
     func drawFoldMarkers(in rect: NSRect) {
-        guard let d = doc, !d.folds.isEmpty, let lm = layoutManager else { return }
+        guard let d = doc, !d.folds.isEmpty, let lm = layoutManager, let tc = textContainer else { return }
         let o = textContainerOrigin, pal = Style.pal(effectiveAppearance)
-        for f in d.folds where f.location > 0 && !d.isHidden(f.location - 1) {
+        let vis = lm.characterRange(forGlyphRange: lm.glyphRange(forBoundingRect: rect.offsetBy(dx: -o.x, dy: -o.y), in: tc), actualGlyphRange: nil)
+        var k = d.firstFold(from: vis.location)
+        while k < d.folds.count, d.folds[k].location <= NSMaxRange(vis) {
+            let f = d.folds[k]
+            k += 1
+            guard f.location > 0, !d.isHidden(f.location - 1) else { continue }
             let r = foldMarkerRect(f, lm, o)
             guard r.intersects(rect) else { continue }
             NSColor(white: pal.dark ? 1 : 0, alpha: 0.1).setFill()
@@ -196,7 +221,8 @@ extension EditorTextView {
     func clickFoldMarker(_ e: NSEvent) -> Bool {
         guard let d = doc, !d.folds.isEmpty, let lm = layoutManager else { return false }
         let p = convert(e.locationInWindow, from: nil), o = textContainerOrigin
-        guard let f = d.folds.first(where: { $0.location > 0 && !d.isHidden($0.location - 1) && foldMarkerRect($0, lm, o).contains(p) }) else { return false }
+        let line = Doc.lineIndex(d.starts, min(characterIndexForInsertion(at: p), d.ns.length))
+        guard let f = d.fold(onLine: line), f.location > 0, foldMarkerRect(f, lm, o).contains(p) else { return false }
         d.setFolds(d.folds.filter { $0 != f })
         return true
     }

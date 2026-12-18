@@ -110,7 +110,7 @@ extension AppDelegate {
         ])
         sub("Go", [
             item("Back", #selector(goBack(_:)), "-", .control),
-            item("Forward", #selector(goForward(_:)), "_", [.control, .shift]),
+            item("Forward", #selector(goForward(_:)), "_", .control),
             .separator(),
             item("Go to Symbol in File…", #selector(goToSymbol(_:)), "o", [.command, .shift]),
             item("Go to Symbol in Project…", #selector(goToProjectSymbol(_:)), "t"),

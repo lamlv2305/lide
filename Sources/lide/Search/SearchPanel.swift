@@ -16,7 +16,7 @@ final class SearchPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate, N
     private(set) var files: [String] = []
     private(set) var shown: [String] = []
     private(set) var hits: [Hit] = []
-    private var seenFiles = Set<String>() // files with hits so far in this run
+    private var seenHits = Set<String>() // path:line:col so far in this run: a folder nested in another open folder lists its files twice
     enum Row: Equatable { case file(String, count: Int), hit(Int) }
     private(set) var rows: [Row] = [] // text mode: a header per file, then its matches
     let field = NSTextField()
@@ -141,7 +141,7 @@ final class SearchPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate, N
 
     private func runText(_ q: String, _ f: Folders) {
         hits = []
-        seenFiles = []
+        seenHits = []
         rows = []
         status.stringValue = "searching…"
         reload()
@@ -161,7 +161,7 @@ final class SearchPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate, N
 
     /// rg prints each file's matches together, so a new path starts a new group.
     private func add(_ h: Hit) {
-        if h.path != hits.last?.path, !seenFiles.insert(h.path).inserted { return } // same file again, from a folder nested in another
+        guard seenHits.insert("\(h.path):\(h.line):\(h.col)").inserted else { return }
         if let i = rows.lastIndex(where: { if case .file = $0 { true } else { false } }),
            case let .file(p, n) = rows[i], p == h.path {
             rows[i] = .file(p, count: n + 1)

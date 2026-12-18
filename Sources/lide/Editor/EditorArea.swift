@@ -162,7 +162,7 @@ final class EditorArea: NSObject, NSTextViewDelegate {
         if Prefs.indentGuides { d.textView.setNeedsDisplay(d.textView.visibleRect) } // guides on nearby blank lines depend on this line
         let length = d.textView.textStorage!.length
         if splitPane?.textView !== n.object as AnyObject { textChanged(d) } // completion and signature help follow the left side's caret
-        else { splitPane?.gutter.needsDisplay = true }
+        else { splitPane?.gutter.needsDisplay = true; (d.textView as? EditorTextView)?.setSymbolMarks([]) }
         if length <= 100_000 { diffMarks(d) } // cheap: diff now (off main), no wait
         if d.lang?.pack.ts != nil { paint(d) } // tree-sitter already reparsed in didProcessEditing: recolor the changed lines now
         d.pending?.cancel()

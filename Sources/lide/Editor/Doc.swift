@@ -58,6 +58,8 @@ final class Doc: NSObject, NSTextStorageDelegate {
     let syntax = SyntaxState()
     var diagCounts = (errors: 0, warnings: 0) // from the last diagnostics the server published
     var folds: [NSRange] = [] // folded text, sorted (Folding.swift)
+    var outerFolds: [NSRange] = [] // the folds no other fold holds: what is hidden, for binary search
+    var hasHints = false // some inlay hint gap may be in the text (InlayHints.swift); shared by both views of a split
     /// Tests and benches: called with every edit exactly like the LSP client is (range in new text, length change, new text of the range).
     var editHook: ((NSRange, Int, String) -> Void)?
     var editedAt = Date() // for --trace
