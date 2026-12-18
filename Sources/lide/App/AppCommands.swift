@@ -171,6 +171,8 @@ extension AppDelegate {
     @objc func revertChange(_ sender: Any?) { editor.revertAtCaret() }
     @objc func closeTab(_ sender: Any?) { editor.closeCurrent() }
     @objc func nextTab(_ sender: Any?) { editor.cycle(1) }
+    @objc func goBack(_ sender: Any?) { editor.goBack() }
+    @objc func goForward(_ sender: Any?) { editor.goForward() }
 
     // MARK: font
 

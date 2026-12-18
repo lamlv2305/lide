@@ -107,6 +107,7 @@ func editorUISelfTest() {
     settingsSelfTest()
     serversSelfTest()
     lspFeaturesSelfTest()
+    featuresSelfTest()
     selectionSelfTest()
     replaceInFilesSelfTest()
     scrollSelfTest()

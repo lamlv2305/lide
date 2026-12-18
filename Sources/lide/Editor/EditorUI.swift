@@ -43,6 +43,9 @@ final class EditorUIState {
     var incomplete = false
     var compToken = 0
     var askedAt: Int? // word start of the completion request on its way, so typing on does not ask again
+    // go back / forward (EditorNav.swift)
+    var back: [NavSpot] = []
+    var forward: [NavSpot] = []
 }
 
 // MARK: text helpers

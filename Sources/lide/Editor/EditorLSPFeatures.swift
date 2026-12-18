@@ -91,6 +91,7 @@ extension EditorArea {
         guard !marks.isEmpty else { NSSound.beep(); return }
         let caret = d.textView.selectedRange().location
         let pick = forward ? marks.first { $0.0.location > caret } ?? marks[0] : marks.last { $0.0.location < caret } ?? marks[marks.count - 1]
+        pushNav()
         d.textView.setSelectedRange(pick.0)
         d.textView.scrollRangeToVisible(pick.0)
         closeHover()

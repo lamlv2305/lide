@@ -94,6 +94,9 @@ extension AppDelegate {
             item("Previous Tab", #selector(prevTab(_:)), "{"),
         ])
         sub("Go", [
+            item("Back", #selector(goBack(_:)), "-", .control),
+            item("Forward", #selector(goForward(_:)), "_", [.control, .shift]),
+            .separator(),
             item("Go to Symbol in File…", #selector(goToSymbol(_:)), "o", [.command, .shift]),
             item("Go to Symbol in Project…", #selector(goToProjectSymbol(_:)), "t"),
             item("Find References", #selector(findReferences(_:)), fkey(NSF12FunctionKey), .shift),

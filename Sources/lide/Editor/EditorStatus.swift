@@ -88,6 +88,7 @@ extension EditorArea {
     /// Caret to a line and a column as the status bar counts it (a tab is its width); both 1-based and clamped.
     func goTo(line: Int, column: Int) {
         guard let d = current else { return }
+        pushNav()
         whenLoaded(d) { [weak d] in
             guard let d else { return }
             let starts = d.starts, ns = d.ns, i = min(max(line - 1, 0), starts.count - 1)

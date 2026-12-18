@@ -95,6 +95,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         search.onReplace = { [weak self] q, files, truncated in self?.askReplace(q, files, truncated: truncated) }
         search.onPick = { [weak self] url, hit in
             guard let self else { return }
+            self.editor.pushNav()
             self.editor.open(url)
             if let hit { self.editor.select(line: hit.line, col: hit.col, len: hit.len) }
         }
