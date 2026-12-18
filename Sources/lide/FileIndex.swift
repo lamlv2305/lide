@@ -60,6 +60,8 @@ final class FileIndex {
         p.waitUntilExit()
         var paths = data.split(separator: 10).prefix(500_000).map { f.rel(String(decoding: $0, as: UTF8.self)) }
         paths.sort()
+        var prev: String?
+        paths.removeAll { p in defer { prev = p }; return p == prev } // a folder inside another open folder: its files came twice
         return paths.map(Entry.init)
     }
 
@@ -172,6 +174,11 @@ func searchSelfTest() {
         hitRun.start(Ripgrep.textArgs("needle", roots: both.paths), parse: { Ripgrep.parse($0, rel: both.rel) }, onBatch: { hits += $0; return true }, onEnd: { _ in done = true })
         spin(5) { done }
         precondition(hits.map(\.path) == ["beta/b.go"] && both.url(hits[0].path)?.path == fb.appendingPathComponent("b.go").path, "find in files searches every folder: \(hits.map(\.path))")
+        let sub = fa.appendingPathComponent("sub")
+        try? fm.createDirectory(at: sub, withIntermediateDirectories: true)
+        try? "y\n".write(to: sub.appendingPathComponent("c.go"), atomically: true, encoding: .utf8)
+        let nested = FileIndex.list(Folders([fa, sub])).map(\.path)
+        precondition(nested == ["alpha/a.go", "sub/c.go"], "a folder inside another open folder lists its files once: \(nested)")
     } else { print("folders search: SKIPPED (no rg)") }
 
     // a partial line across two reads is joined, parse runs per line, batches arrive on main

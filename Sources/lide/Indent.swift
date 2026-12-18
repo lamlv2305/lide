@@ -149,6 +149,7 @@ final class EditorTextView: NSTextView {
     var extraCarets: [Int] = [] // carets after the first when several are empty (NSTextView can't hold them)
     var settingCarets = false
     var linkRange: NSRange? // the word underlined while Cmd is held over it (EditorLink.swift)
+    var linkProbe: (range: NSRange, version: Int, ok: Bool?)? // the server's answer for the word under the pointer; nil ok: asked, no answer yet
 
     /// VS Code dark: editorIndentGuide.background; on a light editor the same line in black.
     var guideColor: NSColor { Style.pal(effectiveAppearance).dark ? NSColor(white: 1, alpha: 0.1) : NSColor(white: 0, alpha: 0.1) }

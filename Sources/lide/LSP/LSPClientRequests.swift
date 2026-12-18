@@ -4,8 +4,9 @@ extension LSPClient {
     // MARK: requests (line/col are LSP positions: UTF-16 columns)
 
     /// Locations of the definition. An older request of the same kind is cancelled; an answer after a newer edit is dropped.
-    func definition(url: URL, line: Int, col: Int, done: @escaping ([LSPLocation]) -> Void) {
-        docRequest("definition", "textDocument/definition", url, line, col, decode: LSPDecode.locations, done: done)
+    /// kind: "link" for the Cmd-hover probe, so it never cancels a real go to definition.
+    func definition(url: URL, line: Int, col: Int, kind: String = "definition", done: @escaping ([LSPLocation]) -> Void) {
+        docRequest(kind, "textDocument/definition", url, line, col, decode: LSPDecode.locations, done: done)
     }
 
     func hover(url: URL, line: Int, col: Int, done: @escaping (String?) -> Void) {

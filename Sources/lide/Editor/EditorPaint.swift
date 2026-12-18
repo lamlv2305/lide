@@ -113,7 +113,11 @@ extension EditorArea {
         if d.lang?.pack.ts != nil { paintSyntax(d); return }
         guard let ts = d.textView.textStorage else { return }
         let t0 = Date()
-        let range = d.isLarge ? d.paintWindow() : NSRange(location: 0, length: ts.length)
+        var range = d.isLarge ? d.paintWindow() : NSRange(location: 0, length: ts.length)
+        if d.isLarge { // a block comment or code fence that opened above the window keeps its color
+            let s = Self.blockStart(d.ns, before: range.location, lang: d.lang)
+            range = NSRange(location: s, length: NSMaxRange(range) - s)
+        }
         let text = d.ns.substring(with: range)
         let version = d.version, lang = d.lang
         let apply = { [weak d] (spans: [(NSRange, NSColor)]) in
@@ -138,6 +142,25 @@ extension EditorArea {
             }
         }
     }
+
+    /// Where the regex colors must start so that text at loc is colored right: an unclosed /* (C, C++) or an open ``` fence (Markdown)
+    /// above loc, else loc. Looks back at most 500k characters.
+    static func blockStart(_ ns: NSString, before loc: Int, lang: Lang?) -> Int {
+        let lo = max(0, loc - 500_000), back = NSRange(location: lo, length: loc - lo)
+        switch lang {
+        case .c?, .cpp?:
+            let open = ns.range(of: "/*", options: [.literal, .backwards], range: back)
+            guard open.location != NSNotFound else { return loc }
+            let close = ns.range(of: "*/", options: [.literal, .backwards], range: back)
+            return close.location != NSNotFound && close.location > open.location ? loc : open.location
+        case .md?:
+            let fences = Self.fence.matches(in: ns as String, range: NSRange(location: 0, length: loc)) // from the top: an odd count means inside a fence
+            return fences.count % 2 == 1 ? fences.last!.range.location : loc
+        default:
+            return loc
+        }
+    }
+    private static let fence = try! NSRegularExpression(pattern: "^```", options: .anchorsMatchLines)
 
     /// Tree-sitter colors, on main: the lines around the screen, or after an edit only the changed lines in view.
     /// LSP semantic tokens go on top. Not ready yet (first parse running) or large file: plain text.

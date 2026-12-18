@@ -116,7 +116,7 @@ final class Doc: NSObject, NSTextStorageDelegate {
     var onScroll: () -> Void = {}
 
     /// Above this, only the lines on screen (plus a margin) get colored, and again on scroll.
-    /// ponytail: a block comment or raw string that starts above the window is colored wrong until LSP tokens land.
+    /// The regex languages start the window at a block comment or fence that opened above it (EditorArea.blockStart).
     static let largeFile = 300_000
     var isLarge: Bool { textView.textStorage!.length > Doc.largeFile }
 

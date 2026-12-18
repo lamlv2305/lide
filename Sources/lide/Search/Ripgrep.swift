@@ -44,7 +44,7 @@ struct Folders: Equatable {
         labels = out
     }
     var key: String { urls.map(\.path).joined(separator: "\n") }
-    // ponytail: a folder opened inside another open folder lists its files twice in search and go to file; dedupe if people nest folders
+    /// rg roots. A folder opened inside another one is listed by both: rel() names both copies the same, and callers drop the second.
     var paths: [String] { urls.map(\.path) }
 
     /// The path shown for a file: relative to its folder (the deepest one), with that folder's name first when there are several.
