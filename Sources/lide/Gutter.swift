@@ -66,7 +66,19 @@ final class Gutter: NSRulerView {
 
     required init(coder: NSCoder) { fatalError() }
 
+    var onFold: ((Int) -> Void)? // a click in the fold column, with its line
+
     override var isFlipped: Bool { true }
+
+    /// Folded: pointing right; open and foldable: pointing down (VS Code's chevrons).
+    private func drawArrow(_ folded: Bool, x: CGFloat, midY: CGFloat, _ pal: Pal) {
+        let p = NSBezierPath(), k: CGFloat = 3.5
+        if folded { p.move(to: NSPoint(x: x - k / 2, y: midY - k)); p.line(to: NSPoint(x: x + k / 2, y: midY)); p.line(to: NSPoint(x: x - k / 2, y: midY + k)) }
+        else { p.move(to: NSPoint(x: x - k, y: midY - k / 2)); p.line(to: NSPoint(x: x, y: midY + k / 2)); p.line(to: NSPoint(x: x + k, y: midY - k / 2)) }
+        p.lineWidth = 1.3
+        (folded ? pal.lineNoActive : pal.lineNo).setStroke()
+        p.stroke()
+    }
 
     private var numberFont: NSFont { .monospacedDigitSystemFont(ofSize: (Prefs.font.pointSize * 0.92).rounded(), weight: .regular) }
 
@@ -75,7 +87,7 @@ final class Gutter: NSRulerView {
         guard let d = doc else { return }
         let digits = max(3, String(max(d.starts.count, d.expectedLines)).count) // never narrower than the guess: a width change relayouts
         let w = ("8" as NSString).size(withAttributes: [.font: numberFont]).width
-        let t = (CGFloat(digits) * w + 24).rounded()
+        let t = (CGFloat(digits) * w + 24 + Gutter.foldW).rounded()
         if t != ruleThickness, let sv = scrollView {
             let clip = sv.contentView, delta = t - ruleThickness
             let left = (sv as? OverlayScrollView)?.atLeftEdge ?? false // tile() keeps those at the left edge itself
@@ -89,12 +101,26 @@ final class Gutter: NSRulerView {
         d.fitWidth()
     }
 
-    /// A click on a change bar: what git had there, and Revert.
+    static let foldW: CGFloat = 14 // the fold column, between the change bars and the text
+    private var hovering = false { didSet { if hovering != oldValue { needsDisplay = true } } } // fold arrows show while the pointer is here
+    private var area: NSTrackingArea?
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let area { removeTrackingArea(area) }
+        let a = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self)
+        addTrackingArea(a)
+        area = a
+    }
+    override func mouseEntered(with e: NSEvent) { hovering = true }
+    override func mouseExited(with e: NSEvent) { hovering = false }
+
+    /// A click on a fold arrow folds or opens; on a change bar: what git had there, and Revert.
     override func mouseDown(with e: NSEvent) {
         guard let d = doc else { return }
         let tv = d.textView
         let i = tv.characterIndexForInsertion(at: tv.convert(convert(e.locationInWindow, from: nil), from: self))
         let line = Doc.lineIndex(d.starts, min(i, d.ns.length))
+        if convert(e.locationInWindow, from: nil).x >= ruleThickness - Gutter.foldW { onFold?(line); return }
         guard d.marks.added.contains(line) || d.marks.modified.contains(line) || d.marks.deleted.contains(line),
               let m = d.gutterMenu?(line) else { return }
         m.popUp(positioning: nil, at: convert(e.locationInWindow, from: nil), in: self)
@@ -115,8 +141,10 @@ final class Gutter: NSRulerView {
         let font = numberFont
         let diagSev = d.diagLines(in: chars)
         let pal = Style.pal(effectiveAppearance)
+        let fx = ruleThickness - Gutter.foldW
         var line = Doc.lineIndex(starts, chars.location)
         while line < starts.count && starts[line] <= NSMaxRange(chars) {
+            if !d.folds.isEmpty, let f = d.foldHiding(starts[line]) { line = Doc.lineIndex(starts, NSMaxRange(f)) + 1; continue } // folded away
             let r: NSRect
             if starts[line] >= ns.length {
                 r = lm.extraLineFragmentRect // empty last line
@@ -129,8 +157,8 @@ final class Gutter: NSRulerView {
                 .font: font, .foregroundColor: line == current ? pal.lineNoActive : pal.lineNo,
             ])
             let s = label.size()
-            label.draw(at: NSPoint(x: ruleThickness - 14 - s.width, y: y + (r.height - s.height) / 2))
-            let bar = NSRect(x: ruleThickness - 6, y: y, width: 3, height: d.lineHeight(line, first: r))
+            label.draw(at: NSPoint(x: fx - 14 - s.width, y: y + (r.height - s.height) / 2))
+            let bar = NSRect(x: fx - 6, y: y, width: 3, height: d.lineHeight(line, first: r))
             if let sev = diagSev[line] { // diagnostic dot, left of the number
                 pal.severity(sev).setFill()
                 NSBezierPath(ovalIn: NSRect(x: 7, y: y + (r.height - 6) / 2, width: 6, height: 6)).fill()
@@ -140,11 +168,13 @@ final class Gutter: NSRulerView {
             if d.marks.deleted.contains(line) {
                 pal.gitDel.setFill()
                 let t = NSBezierPath()
-                t.move(to: NSPoint(x: ruleThickness - 7, y: y - 4))
-                t.line(to: NSPoint(x: ruleThickness - 1, y: y))
-                t.line(to: NSPoint(x: ruleThickness - 7, y: y + 4))
+                t.move(to: NSPoint(x: fx - 7, y: y - 4))
+                t.line(to: NSPoint(x: fx - 1, y: y))
+                t.line(to: NSPoint(x: fx - 7, y: y + 4))
                 t.fill()
             }
+            let folded = d.fold(onLine: line) != nil
+            if folded || (hovering && d.foldable(line)) { drawArrow(folded, x: fx + Gutter.foldW / 2 - 1, midY: y + r.height / 2, pal) }
             line += 1
         }
     }

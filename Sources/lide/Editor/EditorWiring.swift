@@ -28,6 +28,7 @@ extension EditorArea {
         tv.onCmdClick = { [weak self] i in self?.goToDefinition(at: i); return true }
         tv.onHover = { [weak self] i in self?.hoverMoved(i) }
         d.gutterMenu = { [weak self, weak d] line in d.flatMap { self?.hunkMenu($0, line: line) } }
+        d.gutter?.onFold = { [weak self, weak d] line in if let self, let d { self.toggleFold(d, line: line) } }
     }
 
     // MARK: git changes
@@ -144,6 +145,7 @@ extension EditorArea {
 
     func selectionChanged(_ d: Doc) {
         (d.textView as? EditorTextView)?.updateBracketMatch()
+        revealCaret(d)
         guard d === current else { return }
         emitStatus()
         symbolHighlightSoon(d)

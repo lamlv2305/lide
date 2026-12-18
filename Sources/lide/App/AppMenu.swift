@@ -98,6 +98,11 @@ extension AppDelegate {
             hints,
             blame,
             .separator(),
+            item("Fold", #selector(fold(_:)), "[", [.command, .option]),
+            item("Unfold", #selector(unfold(_:)), "]", [.command, .option]),
+            item("Fold All", #selector(foldAll(_:)), ""),
+            item("Unfold All", #selector(unfoldAll(_:)), ""),
+            .separator(),
             item("Next Tab", #selector(nextTab(_:)), "}"),
             item("Previous Tab", #selector(prevTab(_:)), "{"),
         ])

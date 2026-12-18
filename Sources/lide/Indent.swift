@@ -233,6 +233,7 @@ final class EditorTextView: NSTextView {
 
     override func mouseDown(with e: NSEvent) {
         updateLink(cmd: false)
+        if clickFoldMarker(e) { return }
         if e.modifierFlags.contains(.command), let h = onCmdClick, let i = charIndex(at: e), h(i) { return }
         super.mouseDown(with: e)
     }
@@ -255,6 +256,7 @@ final class EditorTextView: NSTextView {
         drawDiagMessages(in: rect)
         drawBracketMatch(in: rect)
         drawBlame(in: rect)
+        drawFoldMarkers(in: rect)
         guard Prefs.indentGuides, let d = doc, let lm = layoutManager, let tc = textContainer else { return }
         let ns = d.ns
         guard ns.length > 0 else { return }
@@ -270,7 +272,7 @@ final class EditorTextView: NSTextView {
         })
         let x0 = o.x + tc.lineFragmentPadding, step = max(1, d.indentStep)
         guideColor.setFill()
-        for i in first...last where starts[i] < ns.length {
+        for i in first...last where starts[i] < ns.length && (d.folds.isEmpty || !d.isHidden(starts[i])) {
             let c = cols[i - lo]
             guard c > 0 else { continue }
             let lr = lm.lineFragmentRect(forGlyphAt: lm.glyphIndexForCharacter(at: starts[i]), effectiveRange: nil)
@@ -287,7 +289,7 @@ final class EditorTextView: NSTextView {
         let o = textContainerOrigin, ns = d.ns, s = d.starts
         let vis = lm.characterRange(forGlyphRange: lm.glyphRange(forBoundingRect: rect.offsetBy(dx: -o.x, dy: -o.y), in: tc), actualGlyphRange: nil)
         let pal = Style.pal(effectiveAppearance)
-        for (line, m) in d.diagMarks(in: vis) where m.severity <= 2 { // errors and warnings; hints and info would crowd the code
+        for (line, m) in d.diagMarks(in: vis) where m.severity <= 2 && (d.folds.isEmpty || !d.isHidden(s[line])) { // errors and warnings; hints and info would crowd the code
             var end = line + 1 < s.count ? s[line + 1] : ns.length
             while end > s[line], ns.character(at: end - 1) == 10 || ns.character(at: end - 1) == 13 { end -= 1 }
             let used = lm.lineFragmentUsedRect(forGlyphAt: lm.glyphIndexForCharacter(at: max(s[line], end - 1)), effectiveRange: nil)
@@ -308,7 +310,7 @@ final class EditorTextView: NSTextView {
         while i < NSMaxRange(vis) {
             var run = NSRange(location: 0, length: 0)
             let v = lm.temporaryAttribute(.lideDiag, atCharacterIndex: i, longestEffectiveRange: &run, in: vis)
-            if let m = v as? DiagMark {
+            if let m = v as? DiagMark, doc.map({ $0.folds.isEmpty || !$0.isHidden(run.location) }) ?? true {
                 pal.severity(m.severity).setStroke()
                 let glyphs = lm.glyphRange(forCharacterRange: NSIntersectionRange(run, vis), actualCharacterRange: nil)
                 lm.enumerateEnclosingRects(forGlyphRange: glyphs, withinSelectedGlyphRange: NSRange(location: NSNotFound, length: 0), in: tc) { r, _ in

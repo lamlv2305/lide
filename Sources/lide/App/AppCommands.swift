@@ -182,6 +182,10 @@ extension AppDelegate {
         sender.state = Prefs.inlayHints ? .on : .off
         editor.inlayHintsChanged()
     }
+    @objc func fold(_ sender: Any?) { editor.foldAtCaret() }
+    @objc func unfold(_ sender: Any?) { editor.unfoldAtCaret() }
+    @objc func foldAll(_ sender: Any?) { editor.foldAll() }
+    @objc func unfoldAll(_ sender: Any?) { editor.unfoldAll() }
     @objc func goBack(_ sender: Any?) { editor.goBack() }
     @objc func goForward(_ sender: Any?) { editor.goForward() }
 

@@ -57,6 +57,7 @@ final class Doc: NSObject, NSTextStorageDelegate {
     var diskAsked: DiskStamp? // a change on disk the user chose to ignore: not asked again
     let syntax = SyntaxState()
     var diagCounts = (errors: 0, warnings: 0) // from the last diagnostics the server published
+    var folds: [NSRange] = [] // folded text, sorted (Folding.swift)
     /// Tests and benches: called with every edit exactly like the LSP client is (range in new text, length change, new text of the range).
     var editHook: ((NSRange, Int, String) -> Void)?
     var editedAt = Date() // for --trace
@@ -157,6 +158,7 @@ final class Doc: NSObject, NSTextStorageDelegate {
         scroll.documentView = textView
         super.init()
         (textView as? EditorTextView)?.doc = self
+        textView.layoutManager?.delegate = self // folding hides glyphs
         let g = Gutter(doc: self)
         gutter = g
         scroll.hasVerticalRuler = true
@@ -284,6 +286,7 @@ final class Doc: NSObject, NSTextStorageDelegate {
         guard mask.contains(.editedCharacters), !loading else { return }
         let ns = ts.mutableString
         updateStarts(ns, range, delta)
+        foldsEdited(range, delta: delta)
         map?.invalidate(self, range) // not per streamed chunk: the paint after the load redraws it
         // grow the view if the edited lines got wider (never shrinks; ponytail: fine for an editor session)
         let w = Doc.widestLine(ns, in: ns.lineRange(for: range), tab: widthTab)
