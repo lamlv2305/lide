@@ -132,6 +132,14 @@ extension AppDelegate {
         var all = sessions
         for k in all.keys where !keep.contains(k) { all[k] = nil } // a session lives as long as its folder is recent
         sessions = all
+        if !headless { NSDocumentController.shared.noteNewRecentDocumentURL(url) }
+    }
+
+    /// The Dock menu of the app icon shows the system's recent list, also when lide is not running. Fill it once with the folders kept before.
+    func seedDockRecents() {
+        let dock = NSDocumentController.shared
+        guard !headless, dock.recentDocumentURLs.count < 2 else { return } // 1: only the folder this launch opened
+        for p in recentRoots.reversed() where FileManager.default.fileExists(atPath: p) { dock.noteNewRecentDocumentURL(URL(fileURLWithPath: p)) }
     }
 
     private var sessions: [String: Data] {
@@ -183,7 +191,12 @@ extension AppDelegate {
 
     @objc func openRecentItem(_ sender: NSMenuItem) { (sender.representedObject as? String).map(openRecent) }
 
-    @objc func clearRecent(_ sender: Any?) { sessionDefaults?.removeObject(forKey: "recentRoots"); sessionDefaults?.removeObject(forKey: "sessions"); refreshHome() }
+    @objc func clearRecent(_ sender: Any?) {
+        sessionDefaults?.removeObject(forKey: "recentRoots")
+        sessionDefaults?.removeObject(forKey: "sessions")
+        if !headless { NSDocumentController.shared.clearRecentDocuments(nil) }
+        refreshHome()
+    }
 
     func openRecent(_ path: String) {
         guard FileManager.default.fileExists(atPath: path) else {
