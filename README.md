@@ -9,7 +9,7 @@ A code editor for macOS. Native AppKit, nothing else.
 - **No tracking.** No accounts, no sign-in, no usage data. lide never opens a network connection: there is no networking code in it.
 - **No telemetry.** No analytics, no crash reports sent anywhere, no update checks.
 - **No dependencies.** No package manager dependencies, no Electron, no web views. tree-sitter (with its grammars) and yyjson are vendored as C source with pinned commits; the rest is Swift and AppKit.
-- **Pure IDE.** An editor and nothing else: no AI, no extension store, no cloud. Language servers and ripgrep are programs you install yourself; lide only runs what is already on your Mac.
+- **Just an editor.** No AI, no extension store, no cloud. Language servers and ripgrep are programs you install yourself; lide only runs what is already on your Mac.
 
 ## Install
 
@@ -22,6 +22,41 @@ xattr -dr com.apple.quarantine lide.app && mv lide.app /Applications/
 ```
 
 Or open it once, then allow it in System Settings > Privacy & Security > Open Anyway.
+
+## Editing
+
+| Action | Shortcut |
+|---|---|
+| Go to File | Cmd P |
+| Command Palette | Cmd Shift P |
+| Find in Files / Replace in Files | Cmd Shift F / Cmd Shift H |
+| Go to Symbol in File / in Project | Cmd Shift O / Cmd T |
+| Find References | Shift F12 |
+| Rename Symbol | F2 |
+| Quick Fix: the server's fixes and refactors at the caret | Cmd . |
+| Add Next Occurrence | Cmd D |
+
+**Several folders** can be open in one window: File > Add Folder to Workspace….
+
+### Format on save
+
+With Settings > Editor > Format on save on, saving a file formats it. A project with a [Biome](https://biomejs.dev) config (`biome.json`) or a [Ruff](https://docs.astral.sh/ruff/) config (`ruff.toml`, or `[tool.ruff]` in `pyproject.toml`) goes through that tool, which also applies its safe fixes. Other files use the language server's formatting. lide only runs the copy of Biome or Ruff installed on your Mac (`brew install biome ruff`), never one inside the project, and shows a note in the status bar when the project needs one that is missing.
+
+### Coming in the next release
+
+These are on the main branch, but not in v0.6.0. To use them now, [build from source](#build-from-source).
+
+- **Go Back / Go Forward** (Ctrl - / Ctrl Shift -) return to where you were before go to definition, find references, a search result, go to line or F8.
+- **Folding**: arrows in the gutter, or View > Fold (Opt Cmd [), Unfold (Opt Cmd ]), Fold All, Unfold All. Regions follow the indentation, like VS Code without a server.
+- **Split Editor** (Cmd \\) shows the current file on the right too. Switch tabs on the left to see two files side by side, or edit one file in two places. Press it again on the file shown at right to close the split.
+- **Fill a Go struct**: with the caret inside an empty struct literal such as `User{}`, Quick Fix lists "Fill User", which fills every field.
+- **The name under the caret** is boxed everywhere in the file, when the language server supports it.
+- **Git**: View > Inline Git Blame shows who last changed the caret's line, and when. Edit > Show Changes opens the file's diff against git in a tab.
+- **Inlay hints** (parameter names, variable types, constant values): View > Inlay Hints, off by default. `gopls` works as it is; other servers need their own setting, for example `includeInlayParameterNameHints` for `typescript-language-server` in `typescript.json` (see [Server settings](#server-settings)).
+
+## Color themes
+
+The default themes are Dark Modern and Light Modern. To add your own, put Zed (`.json`), Base16 (`.yaml`) or Helix (`.toml`) theme files in `~/.config/lide/themes`, then pick one in Settings > Appearance.
 
 ## Language servers
 
@@ -42,6 +77,8 @@ lide uses the servers already on your `PATH`; it does not download anything. Ins
 | Ruby | `gem install ruby-lsp` |
 | Zig | `zls`, see zigtools.org/zls/install (its version must match your Zig) |
 | Bash | `npm i -g bash-language-server` |
+
+All of these languages have colors without a server. So do JSON, Markdown and diff files.
 
 Besides `PATH`, lide looks in Homebrew's folders, `~/.cargo/bin`, `~/go/bin`, `~/.local/bin` and a few other usual places. A server installed somewhere else can be picked in Settings > Language Servers > Choose… (it must be outside the project folder). Each server row also has the install command and a link to its official guide.
 
@@ -70,26 +107,13 @@ Any language server can be added in `~/.config/lide/servers.json` (Settings > La
 
 ### Server settings
 
-Settings for a server go in `~/.config/lide/lsp/<language>.json`, for example `go.json` or `swift.json` (the Settings button on each server row opens it). They are sent to the server as its settings, so the keys are the server's own. lide ships one default, for `gopls`: it runs [staticcheck](https://staticcheck.dev), with the same checks the staticcheck command has on by default, and it sends inlay hints (parameter names, variable types, constant values) when View > Inlay Hints is on (off by default). To turn staticcheck off:
+Settings for a server go in `~/.config/lide/lsp/<language>.json`, for example `go.json` or `swift.json`. The Settings button on each server row opens the file. lide sends it to the server as its settings, so the keys are the server's own.
+
+lide ships defaults only for `gopls`: it runs [staticcheck](https://staticcheck.dev), with the same checks the staticcheck command has on by default. To turn that off, put this in `go.json`:
 
 ```json
 { "staticcheck": false }
 ```
-
-Other servers send inlay hints with their own settings, for example `includeInlayParameterNameHints` for `typescript-language-server` in `typescript.json`.
-
-### Editing
-
-- **Go Back / Go Forward** (Ctrl - / Ctrl Shift -) return to where you were before go to definition, find references, a search result, go to line or F8.
-- **Folding**: arrows in the gutter, or View > Fold (Opt Cmd [), Unfold (Opt Cmd ]), Fold All, Unfold All. Regions follow the indentation, like VS Code without a server.
-- **Split Editor** (Cmd \\) shows the current file on the right too. Switch tabs on the left to see two files side by side, or edit one file in two places. Press it again on the file shown at right to close the split.
-- **Quick Fix** (Cmd .) lists the server's fixes and refactors at the caret. In Go, with the caret inside an empty struct literal such as `User{}`, pick "Fill User" to fill every field.
-- **The name under the caret** is boxed everywhere in the file, when the language server supports it.
-- **Git**: View > Inline Git Blame shows who last changed the caret's line, and when. Edit > Show Changes opens the file's diff against git in a tab.
-
-### Format on save
-
-With Settings > Editor > Format on save on, saving a file formats it. A project with a [Biome](https://biomejs.dev) config (`biome.json`) or a [Ruff](https://docs.astral.sh/ruff/) config (`ruff.toml`, or `[tool.ruff]` in `pyproject.toml`) goes through that tool, which also applies its safe fixes. Other files use the language server's formatting. lide only runs the copy of Biome or Ruff installed on your Mac (`brew install biome ruff`), never one inside the project, and shows a note in the status bar when the project needs one that is missing.
 
 ## Build from source
 
