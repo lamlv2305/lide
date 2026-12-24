@@ -164,7 +164,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         let argURLs = args.dropFirst().filter { !$0.hasPrefix("-") && FileManager.default.fileExists(atPath: $0) }.map { URL(fileURLWithPath: $0) }
         applyLaunch(launchURLs + argURLs)
         trace("file visible")
-        DispatchQueue.main.async { LSPHub.shared.resolvePath(); self.git.refresh() } // after the window and file are up
+        DispatchQueue.main.async { LSPHub.shared.resolvePath(); self.git.refresh(); self.seedDockRecents() } // after the window and file are up
         if args.contains("--snap") { // tests: write the window number for a screenshot, then quit
             Timer.scheduledTimer(withTimeInterval: 1.5, repeats: false) { _ in
                 if args.contains("--settings") { self.settings.show() }
